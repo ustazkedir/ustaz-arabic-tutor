@@ -10,22 +10,30 @@ let tt;export function toast(m){const t=document.getElementById('toast');t.textC
 const mins=s=>Math.max(1,Math.round(s/60)),minT=s=>mins(s)+(mins(s)===1?' minute':' minutes');
 const page=h=>{V.className='';V.innerHTML=h;scrollTo(0,0)};
 T.addEventListener('click',e=>{const g=e.target.dataset.go;if(g)go(g)});
-function go(t){stopSound();audioPage.on=false;rv&&rv.pause();rv=null;tab=t;T.hidden=false;for(const b of T.children)b.classList.toggle('on',b.dataset.go===t);({home,lessons:lessonList,audio:audioPage,history:historyPage,settings:settingsPage})[t]()}
+function go(t){stopSound();setTimeout(applyUpdate,300);audioPage.on=false;rv&&rv.pause();rv=null;tab=t;T.hidden=false;for(const b of T.children)b.classList.toggle('on',b.dataset.go===t);({home,lessons:lessonList,audio:audioPage,history:historyPage,settings:settingsPage})[t]()}
 let rv=null,lessonErr='';
 async function getLessons(){try{const n=await syncLessons();lessonErr='';if(n){try{await navigator.storage.persist()}catch{}}}catch(e){lessonErr=e.message}}
 
 // ---------- key
-function keyPage(msg){T.hidden=true;page(`<h1>Ustaz Arabic Tutor</h1><p class="soft">Paste your Gemini API key to start.</p>
-<form id="kf"><label class="f"><span>Gemini API key</span><input id="k" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="km"></label>
-<label class="sw"><span>Remember my key on this phone</span><input type="checkbox" id="rk" checked></label>
-<p id="km" class="soft small">${esc(msg||'')}</p><button class="primary wide huge" type="submit">Start</button></form><button class="plain wide" id="nk">Continue without a key (recordings only)</button>`);
-  $('#kf').addEventListener('submit',async e=>{e.preventDefault();const k=$('#k').value.trim();if(!k){$('#km').textContent='Paste the key first.';return}const b=$('#kf button'),keep=$('#rk').checked;b.disabled=true;b.textContent='Checking';
-    try{const j=await api(k,'models?pageSize=1000');KEY=k;keyOk=true;checkModels(j.models||[])}catch(x){if(x.status===0){KEY=k;toast('No internet yet. The key will be used when you are online.')}else if(x.status===429){KEY=k}else{b.disabled=false;b.textContent='Start';$('#km').textContent='Google did not accept this key. '+x.message;return}}
-    if(keep)await put('kv',KEY,'apiKey');else await del('kv','apiKey');go('home')});
-  on('#nk',()=>go('home'))}
-// A saved key opens the app directly. It is checked in the background, and only a real refusal asks for it again.
-async function openWithSaved(){const k=await get('kv','apiKey');if(!k)return keyPage();KEY=k;go('home');
-  try{const j=await api(k,'models?pageSize=1000');keyOk=true;checkModels(j.models||[])}catch(x){if(/api.?key.*(not valid|invalid|expired|not found|leaked)|API_KEY_INVALID/i.test(x.message)){if(run)return;KEY='';await del('kv','apiKey');keyPage('Google no longer accepts the saved key. '+x.message);return}}
+// Saved in two places: this app's data, and Google Password Manager if the learner taps Save when Chrome offers it.
+// It is never deleted by the app. Only "Use a different API key" replaces it.
+const vault=()=>'PasswordCredential'in window&&navigator.credentials;
+async function toVault(k){if(!vault())return false;try{await navigator.credentials.store(new PasswordCredential({id:'Gemini API key',name:'Ustaz Arabic Tutor',password:k}));return true}catch{return false}}
+async function fromVault(){if(!vault())return'';try{const c=await navigator.credentials.get({password:true,mediation:'optional'});return c&&c.password||''}catch{return''}}
+async function keepKey(k){KEY=k;await put('kv',k,'apiKey');try{await navigator.storage.persist()}catch{}}
+const refused=x=>/api.?key.*(not valid|invalid|expired|not found|leaked)|API_KEY_INVALID/i.test(x.message);
+async function tryKey(k){try{const j=await api(k,'models?pageSize=1000');keyOk=true;checkModels(j.models||[]);return''}catch(x){return refused(x)?x.message:x.status===0||x.status===429||x.status>=500?'':'Google answered: '+x.message}}
+function keyPage(msg,back){T.hidden=true;page(`<h1>Ustaz Arabic Tutor</h1><p class="soft">Paste your Gemini API key. You only do this once.</p>
+<form id="kf"><input type="text" name="username" autocomplete="username" value="Gemini API key" hidden readonly><label class="f"><span>Gemini API key</span><input id="k" name="password" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" aria-describedby="km"></label>
+<p id="km" class="soft small">${esc(msg||'')}</p><button class="primary wide huge" type="submit">Save and start</button></form><button class="plain wide" id="nk">${back?'Back, keep the saved key':'Continue without a key (recordings only)'}</button>`);
+  $('#kf').addEventListener('submit',async e=>{e.preventDefault();const k=$('#k').value.trim(),m=$('#km');if(!k){m.textContent='Paste the key first.';return}const b=$('#kf button');b.disabled=true;b.textContent='Checking';
+    const bad=await tryKey(k);if(bad){b.disabled=false;b.textContent='Save and start';m.textContent='Google did not accept this key. '+bad;return}
+    await keepKey(k);go('home');toVault(k)});
+  on('#nk',()=>back?startPage():go('home'))}
+function startPage(msg){T.hidden=true;page(`<div class="hello"><h1>Ustaz Arabic Tutor</h1><p id="km" class="${msg?'note':'soft'}">${esc(msg||'Your key is saved.')}</p><button class="primary wide huge" id="go">Start</button><button class="plain wide" id="dk">Use a different API key</button></div>`);
+  on('#go',()=>{unlock();go('home')});on('#dk',()=>keyPage('',true))}
+async function openWithSaved(){let k=await get('kv','apiKey');if(!k){keyPage();k=await fromVault();if(!k||KEY)return;await keepKey(k)}
+  KEY=k;startPage();const bad=await tryKey(k);if(bad&&$('#go'))startPage('Google did not accept the saved key just now. '+bad+' It is still saved. Try Start, or use a different key.');
   if(tab==='home'&&!run&&$('#st'))home()}
 let modelNote='';
 function checkModels(ms){const n=ms.map(m=>m.name.replace('models/',''));if(!n.length)return;const miss=[S.set.liveModel,S.set.liveBackup].filter(m=>!n.includes(m));modelNote=miss.length===2?`Google does not list ${miss.join(' or ')} for this key. If the tutor does not connect, change the model names in Settings.`:''}
@@ -150,23 +158,35 @@ ${it.some(i=>i.own)?`<h2>Words you asked for</h2>${it.filter(i=>i.own).map(w=>`<
   V.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{const x=s[b.dataset.i];page(`<button class="plain" id="bk">Back to history</button><h1>${esc(x.title)}</h1>${x.missed.length?`<h2>To practice</h2>${x.missed.map(m=>`<p>${mix(m.replace(/^u\d\d-\w+(-c\d+)?: /,''))}</p>`).join('')}`:''}<h2>Transcript</h2><div class="log">${logHtml(x.log)||'<p class="soft">Nothing was said.</p>'}</div>`);on('#bk',()=>go('history'))})}
 
 // ---------- settings
-async function settingsPage(){const s=S.set,sw=(k,t)=>`<label class="sw"><span>${t}</span><input type="checkbox" data-k="${k}" ${s[k]?'checked':''}></label>`,sel=(k,t,o)=>`<label class="f"><span>${t}</span><select data-k="${k}">${o.map(([v,n])=>`<option value="${esc(v)}" ${String(s[k])===String(v)?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`,tx=(k,t)=>`<label class="f"><span>${t}</span><input data-k="${k}" value="${esc(s[k])}" autocapitalize="off" autocomplete="off" spellcheck="false"></label>`;
+async function settingsPage(){let kept=false;try{kept=await navigator.storage.persisted()}catch{}
+  const s=S.set,sw=(k,t)=>`<label class="sw"><span>${t}</span><input type="checkbox" data-k="${k}" ${s[k]?'checked':''}></label>`,sel=(k,t,o)=>`<label class="f"><span>${t}</span><select data-k="${k}">${o.map(([v,n])=>`<option value="${esc(v)}" ${String(s[k])===String(v)?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`,tx=(k,t)=>`<label class="f"><span>${t}</span><input data-k="${k}" value="${esc(s[k])}" autocapitalize="off" autocomplete="off" spellcheck="false"></label>`;
   let mics=[];try{mics=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput'&&d.label)}catch{}
   page(`<h1>Settings</h1><h2>You</h2>${tx('name','Your name (optional)')}${sel('gender','The tutor speaks to you as',[['m','Masculine'],['f','Feminine']])}
-<h2>Key</h2><p>${KEY?(await get('kv','apiKey')?'Your key is saved on this phone.':'Your key is not saved. The app will ask again after it closes.'):'No key entered.'}</p><button class="wide" id="fk">${KEY?'Remove or change the key':'Enter a key'}</button>
+<h2>Key</h2><p>${KEY?`Your key is saved on this phone${kept?' and protected from automatic clean-up':''}.`:'No key entered.'}</p><button class="wide" id="fk">${KEY?'Use a different API key':'Enter a key'}</button>${KEY&&vault()?'<button class="wide" id="gp">Save a copy in Google Password Manager</button>':''}
 <h2>Tutor</h2>${sel('english','Balance of languages',[[75,'Mostly English'],[60,'More English than Arabic'],[40,'More Arabic than English'],[15,'Almost all Arabic']])}${sel('pace','Speaking pace',[['normal','Calm'],['slow','Slow']])}${sel('wait','How long the tutor waits while you think',[[800,'Short'],[1300,'Medium'],[2000,'Long']])}${sel('voice','Voice',['Kore','Aoede','Leda','Sulafat','Charon','Puck','Orus','Iapetus'].map(v=>[v,v]))}
 <h2>Screen</h2>${sw('keepOn','Keep screen on')}${sw('showPhrase','Show the phrase with vowel marks')}${sw('showTr','Show transliteration')}${sw('showEn','Show English')}
 <h2>Car and microphone</h2>${sw('halfDuplex','Do not listen while the tutor is talking')}<p class="soft small">Keep this on in the car, or the tutor may hear itself from the speakers. Use the "Stop, my turn" button to cut in.</p>${sw('noisy','Ignore road noise')}${sel('mic','Microphone',[['','Automatic'],...mics.map(d=>[d.deviceId,d.label])])}<p class="soft small">${mics.length?'If car sound is poor, choose the phone microphone here.':'The list appears after your first live lesson.'}</p>
 <h2>Phone voice</h2><p>${arVoice()?`Arabic voice found: ${esc(arVoice().name)}.`:'No Arabic voice was listed. In Android settings, search for "Text-to-speech" and add Arabic.'}</p><button class="wide" id="tv">Test the phone voice</button>
 <h2>Backup</h2><button class="wide" id="ex">Save a backup file</button>${imp('Restore a backup')}<p class="soft small" id="sto"></p>
+<h2>App version</h2><p>Version ${await version()}. New versions arrive by themselves when you open the app.</p><button class="wide" id="cu">Check for updates</button>
 <h2>Google models</h2>${tx('liveModel','Live tutor')}${tx('liveBackup','Backup tutor')}${tx('ttsModel','Recordings')}${sw('ttsSecond','Also use a second recording model')}${tx('ttsModel2','Second recording model')}${tx('ttsDaily','Recordings per day for each model')}${sw('deleteOld','Delete recordings 30 lessons after finishing')}
 <button class="wide" id="df">Reset model names</button><p class="soft small">On Google's free tier, what you say may be used to improve Google's products. Keep work and private details out of your conversations.</p>`);
   V.querySelectorAll('[data-k]').forEach(e=>e.addEventListener('change',()=>{const k=e.dataset.k;s[k]=e.type==='checkbox'?e.checked:typeof DEFAULTS[k]==='number'?(+e.value||DEFAULTS[k]):e.value.trim();saveSet()}));
-  on('#fk',async()=>{Q.on=false;KEY='';keyOk=false;await del('kv','apiKey');keyPage()});
+  on('#cu',async()=>{toast('Checking for updates.');await checkUpdate(true);setTimeout(()=>{if(!fresh)toast('You have the newest version, or it is still loading.')},6000)});
+  on('#fk',()=>KEY?keyPage('',true):keyPage());on('#gp',async()=>toast(await toVault(KEY)?'If Chrome asks, tap Save.':'This phone does not offer it here.'));
   on('#tv',async()=>{await phoneSay('This is the phone voice.','en');await phoneSay('أَهْلًا وَسَهْلًا. كَيْفَ الْحَال؟','ar',.85)});
   on('#ex',async()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(await backup())],{type:'application/json'}));a.download=`Ustaz Arabic Tutor backup ${new Date().toISOString().slice(0,10)}.json`;a.click()});
   on('#df',()=>{for(const k of['liveModel','liveBackup','ttsModel','ttsModel2','ttsDaily'])s[k]=DEFAULTS[k];saveSet();settingsPage()});bindImp();
   try{const e=await navigator.storage.estimate(),p=await navigator.storage.persisted();$('#sto').textContent=`Using ${Math.round(e.usage/1e6)} MB. ${p?'Android will not clear it by itself.':'Install the app to the home screen so Android keeps it safe.'}`}catch{}}
 
+// ---------- updates: fetched by the app itself, applied when no lesson, review or download is running
+let reg=null,fresh=false,checked=0,saved=false;
+async function checkUpdate(force){if(!reg||(!force&&Date.now()-checked<6e4))return;checked=Date.now();try{await reg.update()}catch{if(force)toast('No connection to check for updates.')}}
+async function applyUpdate(){if(!fresh||run||rv||Q.on)return;const k=$('#k');if(k&&k.value)return;fresh=false;location.reload()}
+async function startUpdates(){const sw=navigator.serviceWorker;if(!sw)return;const had=!!sw.controller;sw.addEventListener('controllerchange',()=>{if(had||saved){fresh=true;applyUpdate()}saved=true});
+  try{reg=await sw.register('sw.js',{updateViaCache:'none'});checkUpdate(true)}catch{}
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')checkUpdate()});setInterval(()=>{checkUpdate();applyUpdate()},6e4)}
+const version=async()=>{try{return(await caches.keys()).filter(k=>k.startsWith('tutor-v')).map(k=>+k.slice(7)).sort((a,b)=>b-a)[0]||'?'}catch{return'?'}};
+
 addEventListener('beforeunload',e=>{if(run&&!run.over)e.preventDefault()});
-(async()=>{try{await load();await getLessons();await indexAudio();cleanOld()}catch(e){page(`<h1>Storage problem</h1><p>${esc(e&&e.message)}</p>`);return}voices();openWithSaved();if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{})})();
+(async()=>{try{await load();await getLessons();await indexAudio();cleanOld()}catch(e){page(`<h1>Storage problem</h1><p>${esc(e&&e.message)}</p>`);return}voices();openWithSaved();startUpdates()})();

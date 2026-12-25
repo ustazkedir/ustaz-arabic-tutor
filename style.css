@@ -44,6 +44,7 @@ label.f{display:block;margin:14px 0} label.f>span{display:block;margin-bottom:5p
 .more{padding:2px 10px 4px 42px;background:var(--gl)} .more .row{gap:4px} .more button{font-size:16px;min-height:40px;padding:6px}
 .keyline{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 8px;margin:6px 0 10px;font-size:14px} .keyline span{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 .stat{display:block;width:100%;text-align:left;color:var(--ink);margin:10px 0;font-size:15.5px} .stat .bar{height:10px;margin-top:8px}
+.hello{min-height:70dvh;display:flex;flex-direction:column;justify-content:center;text-align:center} .hello .huge{padding:34px 16px;font-size:26px}
 /* lesson */
 .live{min-height:calc(100dvh - 28px);display:flex;flex-direction:column;padding-bottom:0}
 main.inlesson{padding:14px 16px 12px}
