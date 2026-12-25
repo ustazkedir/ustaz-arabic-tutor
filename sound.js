@@ -35,6 +35,8 @@ const idx=new Map(),cache=new Map();
 export async function indexAudio(){idx.clear();cache.clear();for(const r of await all('audioMeta'))addIndex(r)}
 export function addIndex(r){if(r.ok)r.segs.forEach((s,i)=>idx.set(spoken(s.t),{key:r.key,s:s.s,e:s.e}))}
 export const recorded=t=>idx.has(spoken(t));
+export const goodFirst=a=>{const g=a.filter(x=>recorded(x.ar));return g.length?g:a};
+export const trackReady=(l,k)=>{const t=tracks(l).find(t=>t.key.endsWith(':'+k));return t.lines.filter(x=>recorded(x.t)).length>=t.lines.length*.9};
 async function clip(t){const h=idx.get(spoken(t));if(!h)return null;let r=cache.get(h.key);if(!r){r=await get('audio',h.key);if(!r)return null;cache.set(h.key,r);if(cache.size>4)cache.delete(cache.keys().next().value)}return wav(new Int16Array(r.pcm,h.s*2,h.e-h.s),r.sr)}
 
 // ---------- play
@@ -94,14 +96,14 @@ export async function makeTrack(key,model,tr){
   const {sr,pcm}=readPcm(b64bytes(a.data),a.mimeType||a.mime_type||''),r=split(pcm,sr,tr.lines.map(x=>x.t));
   const rec={key:tr.key,sr,pcm:pcm.buffer},meta={key:tr.key,sr,ok:!!(r&&r.ok),segs:r?r.segs:[],sec:Math.round(pcm.length/sr),made:Date.now(),model};
   await put('audio',rec);await put('audioMeta',meta);cache.delete(tr.key);if(meta.ok)addIndex(meta);return meta}
-export async function cleanOld(){if(!S.set.deleteOld)return;const done=lessons().filter(l=>(S.prog[l.id]||{}).done);for(const l of done.slice(0,-12))for(const t of['w','d']){await del('audio',l.id+':'+t);await del('audioMeta',l.id+':'+t)}}
+export async function cleanOld(){if(!S.set.deleteOld)return;const done=lessons().filter(l=>(S.prog[l.id]||{}).done);for(const l of done.slice(0,-30))for(const t of['w','d']){await del('audio',l.id+':'+t);await del('audioMeta',l.id+':'+t)}}
 
 // Queue that respects the free limits: 3 per minute, 10,000 tokens per minute, 10 per day for each model.
-export const Q={on:false,msg:'',job:'',left:0,err:'',notify(){}};
+export const Q={hold:()=>false,on:false,msg:'',job:'',left:0,err:'',notify(){}};
 export async function usage(){const u=await get('kv','ttsUse')||{};return u.day===ptDay()?u:{day:ptDay()}}
 export async function prepare(key,jobs){if(Q.on)return;Q.on=true;Q.err='';Q.left=jobs.length;const next={},hits={};
   const models=[S.set.ttsModel,...(S.set.ttsSecond?[S.set.ttsModel2]:[])];const tries={};
-  while(jobs.length&&Q.on){const u=await usage(),now=Date.now(),free=models.filter(m=>(u[m]||0)<S.set.ttsDaily);
+  while(jobs.length&&Q.on){if(Q.hold()){await sleep(1500);continue}const u=await usage(),now=Date.now(),free=models.filter(m=>(u[m]||0)<S.set.ttsDaily);
     if(!free.length){Q.err=`Today's free recordings are used up. ${jobs.length} left. The limit resets at midnight Pacific time.`;break}
     const m=free.sort((a,b)=>(next[a]||0)-(next[b]||0))[0],wait=(next[m]||0)-now;
     if(wait>0){Q.msg=`Waiting ${Math.ceil(wait/1000)} seconds to stay inside the free limit.`;Q.notify();await sleep(Math.min(wait,1000));continue}

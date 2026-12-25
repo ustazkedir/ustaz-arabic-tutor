@@ -45,7 +45,7 @@ export class Live{
       ws.onclose=e=>lost(e.code,e.reason||'');ws.onerror=()=>{}})}
   async failed(code,reason,wasUp){
     const r=reason.toLowerCase();
-    if(/api key|api_key|unauthenticated|permission/.test(r)&&!/model/.test(r))return this.on.fatal('Google did not accept the API key. Close the app, open it again and paste the key.');
+    if(/api key|api_key|unauthenticated|permission/.test(r)&&!/model/.test(r))return this.on.fatal('Google did not accept the API key. Open Settings and change the key.');
     if(!wasUp&&(code===1007||code===1008||code===1003)){
       if(this.handle){this.handle=null;return this.connect()}
       if(/not found|not supported|is not/.test(r)&&/model/.test(r)&&this.model!==S.set.liveBackup){this.model=S.set.liveBackup;return this.connect()}

@@ -1,12 +1,15 @@
 import {S,saveProg,put,introduce,grade,addPersonal,due,weak,norm,unitOf,lessons} from './store.js';
-import {Player,wordCues,dialogueCues,reviewCues,phoneSay,sleep,stopSound} from './sound.js';
+import {Player,wordCues,dialogueCues,reviewCues,phoneSay,sleep,stopSound,recorded,trackReady,goodFirst} from './sound.js';
 import {Live} from './live.js';
-import {system,brief,freeBrief,TOOLS} from './prompt.js';
+import {system,brief,freeBrief,lessonTalk,TOOLS} from './prompt.js';
 
 // One lesson from start to finish. ui: show(cue), tutor(text,done), user(text,final), state(s,label), part(title,i,n), phrase(p), note(msg), end(summary), clock(sec,total)
 export class Run{
   constructor(l,key,ui,{from=0,mode='lesson',topic=''}={}){Object.assign(this,{l,key,ui,mode,topic});this.i=from;this.sec=0;this.partSec=0;this.paused=false;this.log=[];this.res={};this.missed=[];this.over=false;
-    this.parts=mode==='free'?[{id:'free',mode:'live',minutes:600,title:'Free conversation',kind:'free'}]:mode==='check'?l.parts.filter(p=>p.kind==='check'):l.parts;
+    this.parts=mode==='free'?[{id:'free',mode:'live',minutes:600,title:l?`About lesson ${l.n}: ${l.title.en}`:'Free conversation',kind:'free'}]:mode==='check'?l.parts.filter(p=>p.kind==='check'):l.parts;
+    // Without good recordings the tutor teaches those minutes itself. The phone's own Arabic voice is only used without a key.
+    this.unheard={};if(mode==='lesson'&&key){const no={words:!trackReady(l,'w'),dialogue:!trackReady(l,'d')};let extra={};
+      this.parts=l.parts.map(p=>{if(p.mode==='audio'&&no[p.kind]){extra[p.kind]=p.minutes;return{...p,minutes:0,off:true}}return p}).map(p=>p.mode==='live'&&extra[p.kind]?{...p,minutes:p.minutes+extra[p.kind]}:p);this.unheard=no}
     this.phr=mode==='free'?lessons().flatMap(phrases):phrases(l);this.phr.sort((a,b)=>b.n.length-a.n.length);
     this.total=this.parts.reduce((a,p)=>a+p.minutes,0)*60}
   get part(){return this.parts[this.i]}
@@ -18,14 +21,14 @@ export class Run{
       if(this.partSec===lim)this.live.tell(`[APP] Time for this part is nearly up. Finish in one or two turns, then call next_part.`);
       if(this.partSec>=lim+100&&this.live.idle())this.nextPart(true)}}
   elapsed(){return this.mode==='free'?this.sec:this.parts.slice(0,this.i).reduce((a,p)=>a+p.minutes*60,0)+Math.min(this.partSec,this.part?this.part.minutes*60:0)}
-  async go(){const p=this.part;if(!p)return this.finish();this.partSec=0;this.save();this.ui.part(p.title,this.i,this.parts.length,p.mode);
+  async go(){while(this.part&&this.part.off)this.i++;const p=this.part;if(!p)return this.finish();this.partSec=0;this.save();this.ui.part(p.title,this.i,this.parts.length,p.mode);
     if(p.mode==='audio'){this.live&&this.dropLive();
-      const cues=p.kind==='words'?wordCues(this.l,this.due.slice(0,4)):dialogueCues(this.l);
+      const cues=p.kind==='words'?wordCues(this.l,this.due.filter(d=>recorded(d.ar)&&(!d.ex||recorded(d.ex.ar))).slice(0,4)):dialogueCues(this.l);
       this.player=new Player(cues,{onCue:c=>{this.ui.state('speaking','Recording');this.ui.show(c)},onEnd:()=>{if(!this.over){this.i++;this.go()}}});return this.player.play()}
     if(!this.key){this.ui.note('The tutor needs your key and internet. The recorded parts are finished.');return this.finish()}
     if(!this.live)return this.openLive();
     this.live.tell(this.text())}
-  text(){return this.mode==='free'?freeBrief(this.topic,this.due):brief(this.l,this.part,{due:this.due.slice(0,6),weak:this.weak,missed:this.missed})}
+  text(){return this.mode==='free'?(this.l?lessonTalk(this.l,this.due.slice(0,6)):freeBrief(this.topic,this.due)):brief(this.l,this.part,{unheard:this.unheard.dialogue,due:this.due.slice(0,6),weak:this.weak,missed:this.missed})}
   async openLive(){
     const sys=system(this.l||null,{weak:this.weak,free:this.mode==='free'});
     const L=this.live=new Live(this.key,sys,TOOLS(this.mode==='free'),{
@@ -42,7 +45,7 @@ export class Run{
   async goOffline(quota){if(this.fallback||this.over||this.paused)return;this.fallback=true;this.ui.state('error',quota?'Free limit reached. Reviewing until it clears.':'No connection. Reviewing until it is back.');
     await phoneSay(quota?'The free limit is reached for the moment. Let us review while we wait.':'The connection is weak. Let us review while we wait.','en');
     if(!this.fallback||this.over)return;const items=this.l?[...this.l.recall.map(r=>({...r})),...this.due]:this.due;if(!items.length)return;
-    this.player=new Player(reviewCues(items),{onCue:c=>this.ui.show(c),onEnd:()=>{if(this.fallback&&!this.over){this.player.i=0;this.player.play()}}});this.player.play()}
+    this.player=new Player(reviewCues(goodFirst(items)),{onCue:c=>this.ui.show(c),onEnd:()=>{if(this.fallback&&!this.over){this.player.i=0;this.player.play()}}});this.player.play()}
   backOnline(){if(this.fallback){this.fallback=false;this.player&&this.player.pause();this.player=null}}
   match(t){const n=' '+norm(t).trim()+' ';const tail=n.slice(-160);let p=null,at=-1;for(const q of this.phr){if(q.word?q.n.length<3:q.n.length<6)continue;const k=tail.lastIndexOf(' '+q.n+' ');if(k<0)continue;const e=k+q.n.length;if(e>at||(e===at&&q.n.length>p.n.length)){p=q;at=e}}if(p)this.ui.phrase(p.o)}
   async tool(n,a){
@@ -76,7 +79,7 @@ export class Run{
     if(cr&&cr.passed&&!(S.prog['unit'+l.unit]||{}).passed)S.prog['unit'+l.unit]={passed:true,score:cr.ok,at:Date.now()};
     if(l&&this.mode==='lesson'){const p=S.prog[l.id];if(full&&this.key&&!(cr&&!cr.passed)){p.done=Date.now();p.at=0}else if(full&&cr)p.at=0;else p.at=Math.min(this.i,this.parts.length-1)}
     await saveProg();const v=Object.values(this.res);
-    const s={id:Date.now(),lesson:l?l.id:null,title:this.mode==='free'?'Free conversation':this.mode==='check'?'Unit check':`Lesson ${l.n}: ${l.title.en}`,sec:this.sec,full,check:cr,correct:v.filter(x=>x==='correct').length,helped:v.filter(x=>x==='helped').length,wrong:v.filter(x=>x==='missed').length,missed:this.missed,log:this.log};
+    const s={id:Date.now(),lesson:l?l.id:null,title:this.mode==='free'?(l?`Conversation on lesson ${l.n}: ${l.title.en}`:'Free conversation'):this.mode==='check'?'Unit check':`Lesson ${l.n}: ${l.title.en}`,sec:this.sec,full:full||this.mode==='free',check:cr,correct:v.filter(x=>x==='correct').length,helped:v.filter(x=>x==='helped').length,wrong:v.filter(x=>x==='missed').length,missed:this.missed,log:this.log};
     if(this.sec>20)await put('sessions',s);this.ui.end(s)}
 }
 function phrases(l){const a=[],add=(o,word)=>o&&o.ar&&a.push({n:norm(o.ar).trim(),o,word});
