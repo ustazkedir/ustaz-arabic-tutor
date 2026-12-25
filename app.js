@@ -1,6 +1,7 @@
-import {S,load,saveSet,saveProg,lessons,unitOf,nextLesson,due,all,get,put,del,importFile,syncLessons,backup,grade,DEFAULTS} from './store.js';
+import {S,load,saveSet,saveProg,lessons,unitOf,nextLesson,due,all,get,put,del,syncLessons,grade,DEFAULTS} from './store.js';
 import {api,indexAudio,tracks,prepare,Q,usage,cleanOld,unlock,say,arVoice,voices,Player,reviewCues,phoneSay,recorded,stopSound,trackReady,goodFirst} from './sound.js';
 import {Run} from './run.js';
+import {F,canFolder,openFolder,choose,restoreFolder,sync,soon,pack,unpack} from './folder.js';
 let KEY='',keyOk=false,run=null,lock=null,tab='home';
 const V=document.getElementById('view'),T=document.getElementById('tabs');
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -10,7 +11,7 @@ let tt;export function toast(m){const t=document.getElementById('toast');t.textC
 const mins=s=>Math.max(1,Math.round(s/60)),minT=s=>mins(s)+(mins(s)===1?' minute':' minutes');
 const page=h=>{V.className='';V.innerHTML=h;scrollTo(0,0)};
 T.addEventListener('click',e=>{const g=e.target.dataset.go;if(g)go(g)});
-function go(t){stopSound();setTimeout(applyUpdate,300);audioPage.on=false;rv&&rv.pause();rv=null;tab=t;T.hidden=false;for(const b of T.children)b.classList.toggle('on',b.dataset.go===t);({home,lessons:lessonList,audio:audioPage,history:historyPage,settings:settingsPage})[t]()}
+function go(t){stopSound();soon();setTimeout(applyUpdate,300);audioPage.on=false;rv&&rv.pause();rv=null;tab=t;T.hidden=false;for(const b of T.children)b.classList.toggle('on',b.dataset.go===t);({home,lessons:lessonList,audio:audioPage,history:historyPage,settings:settingsPage})[t]()}
 let rv=null,lessonErr='';
 async function getLessons(){try{const n=await syncLessons();lessonErr='';if(n){try{await navigator.storage.persist()}catch{}}}catch(e){lessonErr=e.message}}
 
@@ -25,13 +26,14 @@ const refused=x=>/api.?key.*(not valid|invalid|expired|not found|leaked)|API_KEY
 async function tryKey(k){try{const j=await api(k,'models?pageSize=1000');keyOk=true;checkModels(j.models||[]);return''}catch(x){return refused(x)?x.message:x.status===0||x.status===429||x.status>=500?'':'Google answered: '+x.message}}
 function keyPage(msg,back){T.hidden=true;page(`<h1>Ustaz Arabic Tutor</h1><p class="soft">Paste your Gemini API key. You only do this once.</p>
 <form id="kf"><input type="text" name="username" autocomplete="username" value="Gemini API key" hidden readonly><label class="f"><span>Gemini API key</span><input id="k" name="password" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" aria-describedby="km"></label>
-<p id="km" class="soft small">${esc(msg||'')}</p><button class="primary wide huge" type="submit">Save and start</button></form><button class="plain wide" id="nk">${back?'Back, keep the saved key':'Continue without a key (recordings only)'}</button>`);
+<p id="km" class="soft small">${esc(msg||'')}</p><button class="primary wide huge" type="submit">Save and start</button></form><button class="plain wide" id="nk">${back?'Back, keep the saved key':'Continue without a key (recordings only)'}</button>${!back&&canFolder()?'<button class="wide" id="rf">Restore from my folder</button>':''}`);
+  on('#rf',()=>pickFolder(async x=>{const k=await get('kv','apiKey');if(k){KEY=k;tryKey(k);startPage(x)}else $('#km').textContent=x+' Now paste your key.'}));
   $('#kf').addEventListener('submit',async e=>{e.preventDefault();const k=$('#k').value.trim(),m=$('#km');if(!k){m.textContent='Paste the key first.';return}const b=$('#kf button');b.disabled=true;b.textContent='Checking';
     const bad=await tryKey(k);if(bad){b.disabled=false;b.textContent='Save and start';m.textContent='Google did not accept this key. '+bad;return}
     await keepKey(k);go('home');toVault(k)});
   on('#nk',()=>back?startPage():go('home'))}
 function startPage(msg){T.hidden=true;page(`<div class="hello"><h1>Ustaz Arabic Tutor</h1><p id="km" class="${msg?'note':'soft'}">${esc(msg||'Your key is saved.')}</p><button class="primary wide huge" id="go">Start</button><button class="plain wide" id="dk">Use a different API key</button></div>`);
-  on('#go',()=>{unlock();go('home')});on('#dk',()=>keyPage('',true))}
+  on('#go',()=>{unlock();openFolder(true).then(()=>{if(tab==='home'&&!run&&$('#sb'))home()});go('home')});on('#dk',()=>keyPage('',true))}
 async function openWithSaved(){let k=await get('kv','apiKey');if(!k){keyPage();k=await fromVault();if(!k||KEY)return;await keepKey(k)}
   KEY=k;startPage();const bad=await tryKey(k);if(bad&&$('#go'))startPage('Google did not accept the saved key just now. '+bad+' It is still saved. Try Start, or use a different key.');
   if(tab==='home'&&!run&&$('#st'))home()}
@@ -42,7 +44,7 @@ function checkModels(ms){const n=ms.map(m=>m.name.replace('models/',''));if(!n.l
 async function home(){const l=nextLesson(),d=await due(60),ses=await all('sessions');const wk=ses.filter(s=>Date.now()-s.id<7*864e5).reduce((a,s)=>a+s.sec,0);
   if(!S.units.length){page(`<h1>Lessons did not load</h1><p>${esc(lessonErr||'Check your internet connection and try again.')}</p><button class="primary wide" id="ry">Try again</button>`);on('#ry',async()=>{await getLessons();home()});return}
   const p=l&&S.prog[l.id]||{},cont=p.at>0,ready=l&&recReady(l),nr=lessons().filter(recReady).length,nt=lessons().length;autoRecord();
-  page(`${l?`<p class="soft">Unit ${l.unit}, lesson ${l.n} of ${unitOf(l).lessons.length}</p><h1>${esc(l.title.en)}</h1><p class="ar" style="font-size:26px">${esc(l.title.ar)}</p>
+  page(`${canFolder()&&F.state!=='on'&&(nr||ses.length)?`<div class="note">${F.dir?'Your folder needs permission again, so new recordings are not copied there.':'Keep your recordings and history safe in a folder on this phone.'}<button class="wide" id="hf">${F.dir?'Reconnect the folder':'Choose a folder'}</button></div>`:''}${l?`<p class="soft">Unit ${l.unit}, lesson ${l.n} of ${unitOf(l).lessons.length}</p><h1>${esc(l.title.en)}</h1><p class="ar" style="font-size:26px">${esc(l.title.ar)}</p>
 <ul class="soft" style="padding-left:20px;margin:8px 0">${l.goals.map(g=>`<li>${esc(g)}</li>`).join('')}</ul>
 <button class="primary wide huge" id="st">${cont?'Continue lesson':'Start lesson'}</button>
 <button class="wide" id="lt" ${KEY?'':'disabled'}>Talk about this lesson</button>
@@ -53,7 +55,7 @@ ${l&&!ready?`<p class="note">${KEY?'The recordings for this lesson are not ready
 <label class="sw"><span>Keep screen on</span><input type="checkbox" id="ko" ${S.set.keepOn?'checked':''}></label>
 <p class="soft small">${ses.length?`${minT(wk)} in the last 7 days.`:'Set this up while parked. In the car, everything works by voice.'}</p>`);
   on('#st',()=>lessonPage(l,{from:p.at||0}));on('#re',()=>lessonPage(l,{from:0}));on('#tu',()=>lessonPage(l,{from:Math.max(p.at||0,l.parts.findIndex(x=>x.mode==='live'))}));
-  on('#lt',()=>lessonPage(l,{mode:'free'}));on('#sb',()=>go('audio'));on('#fr',()=>lessonPage(null,{mode:'free'}));on('#rv',()=>reviewPage(goodFirst(d).slice(0,30)));on('#ko',e=>{S.set.keepOn=e.target.checked;saveSet()},'change')}
+  on('#lt',()=>lessonPage(l,{mode:'free'}));on('#hf',async()=>{if(F.dir){await openFolder(true);home()}else pickFolder(x=>{toast(x);home()})});on('#sb',()=>go('audio'));on('#fr',()=>lessonPage(null,{mode:'free'}));on('#rv',()=>reviewPage(goodFirst(d).slice(0,30)));on('#ko',e=>{S.set.keepOn=e.target.checked;saveSet()},'change')}
 
 // ---------- automatic recordings for the next lessons
 const onMobile=()=>{const c=navigator.connection;return!!(c&&c.type==='cellular')},blocked=()=>!S.set.mobile&&onMobile();
@@ -63,12 +65,12 @@ async function autoRecord(){if(!KEY||!keyOk||Q.on||!+S.set.ahead||blocked()||Dat
   const have=new Set((await all('audioMeta')).map(m=>m.key)),jobs=lessons().filter(l=>!(S.prog[l.id]||{}).done).slice(0,+S.set.ahead).flatMap(tracks).filter(t=>!have.has(t.key));if(!jobs.length||Q.on)return;autoAt=Date.now();prepare(KEY,jobs)}
 Q.hold=()=>!!run||blocked();
 const recReady=l=>trackReady(l,'w')&&trackReady(l,'d'),bar=(n,of)=>`<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${of}" aria-valuenow="${n}"><i style="width:${of?n/of*100:0}%"></i></div>`;
-Q.notify=()=>{wake();if(run)return;const h=$('#qh');if(h){h.textContent=qLine();if(!Q.on&&tab==='home')home();return}
+Q.notify=()=>{wake();soon();if(run)return;const h=$('#qh');if(h){h.textContent=qLine();if(!Q.on&&tab==='home')home();return}
   if(tab==='audio'){const q=$('#qm');if(q&&Q.on&&$('#sp')&&Q.job===audioPage.job){q.textContent=qLine();return}if(q){audioPage.job=Q.job;audioPage()}}};
 
 // ---------- screen on
 async function wake(){try{if(S.set.keepOn&&(run||rv||Q.on)&&document.visibilityState==='visible'){if(!lock||lock.released)lock=await navigator.wakeLock.request('screen')}else if(lock){await lock.release();lock=null}}catch{if(S.set.keepOn&&run)toast('The phone refused to keep the screen on. Check battery saver.')}}
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'){wake();if(run&&run.auto&&run.paused){run.auto=false;const r=run;setTimeout(()=>r===run&&r.resume(),800)}}else if(run&&!run.paused){run.pause();run.auto=true}});
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')sync();if(document.visibilityState==='visible'){wake();if(run&&run.auto&&run.paused){run.auto=false;const r=run;setTimeout(()=>r===run&&r.resume(),800)}}else if(run&&!run.paused){run.pause();run.auto=true}});
 
 // ---------- lesson
 const LABEL={connecting:['wait','Connecting'],reconnecting:['wait','Reconnecting'],listening:['listen','Listening'],speaking:['speak','Speaking'],thinking:['wait','Thinking'],paused:['','Paused'],error:['err','Stopped']};
@@ -96,7 +98,7 @@ async function lessonPage(l,o){await unlock();T.hidden=true;const s=S.set;
   on('#bT',()=>{const f=$('#tf');f.hidden=!f.hidden;if(!f.hidden)$('#ti').focus()});on('#tf',e=>{e.preventDefault();const t=$('#ti').value.trim();if(t){if(r.live)r.type(t);else toast('The tutor is not on yet.');$('#ti').value=''}},'submit');
   if('mediaSession'in navigator){try{navigator.mediaSession.metadata=new MediaMetadata({title:l?`${o.mode==='free'?'Conversation on lesson':'Lesson'} ${l.n}`:'Free conversation',artist:'Ustaz Arabic Tutor'});const h=(a,f)=>navigator.mediaSession.setActionHandler(a,f);h('play',()=>r.resume());h('pause',()=>r.pause());h('previoustrack',()=>r.repeat());h('nexttrack',()=>r.skip())}catch{}}
   wake();r.start()}
-function summary(s){const l=run&&run.l;run=null;wake();const c=s.check;
+function summary(s){const l=run&&run.l;run=null;soon(300);wake();const c=s.check;
   page(`<h1>${s.full?'Lesson complete':'Saved'}</h1><p class="soft">${esc(s.title)}, ${minT(s.sec)}</p>
 ${c?`<div class="card"><h2 style="margin-top:0">Unit check: ${c.ok} of ${c.of}</h2><p>${c.passed?'Passed. The next unit is open.':'Eight are needed to pass. Lesson 10 stays open: it will work on what you missed, then repeat the check. To move on anyway, mark it as done on the Lessons page.'}</p></div>`:''}
 <div class="card"><p>${s.correct} right first time, ${s.helped} with help, ${s.wrong} missed.</p>${s.missed.length?`<h2>To practice</h2>${s.missed.map(m=>`<p>${mix(m.replace(/^u\d\d-\w+(-c\d+)?: /,''))}</p>`).join('')}`:''}</div>
@@ -111,8 +113,20 @@ async function reviewPage(items){await unlock();T.hidden=true;let cur=null;
   on('#b1',()=>mark('missed'));on('#b2',()=>mark('correct'));on('#b3',()=>rv.repeat());on('#b4',()=>{rv.pause();rv=null;wake();go('home')});wake();rv.play()}
 
 // ---------- lessons
-const imp=(t,p)=>`<button class="${p?'primary ':''}wide" id="im">${t}</button><input type="file" id="if" accept=".json,application/json" multiple hidden>`;
-function bindImp(){on('#im',()=>$('#if').click());on('#if',async e=>{const out=[];for(const f of e.target.files){try{out.push(await importFile(JSON.parse(await f.text())))}catch(x){out.push(`${f.name}: ${x instanceof SyntaxError?'this is not a valid file.':x.message}`)}}try{await navigator.storage.persist()}catch{}await indexAudio();go('home');toast(out.join(' '))},'change')}
+// ---------- safe copies
+const got=r=>r.rec||r.ses?`Restored: ${r.rec} recording${r.rec===1?'':'s'}, ${r.ses} past session${r.ses===1?'':'s'}.`:'';
+async function pickFolder(then){try{const x=await choose();then(got(x)||(x.found?'The folder is connected. Nothing was missing.':'The folder is ready. A copy of everything is saved there from now on.'))}catch(e){if(e.name!=='AbortError')toast('The folder could not be used. '+e.message)}}
+const ago=()=>F.at?new Date(F.at).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):'';
+const folderLine=()=>F.state==='on'?(F.busy?'Saving to your folder.':F.at?`Everything is also saved in your folder, last at ${ago()}.`:'Your folder is connected.'):F.state==='no'?'This browser cannot save to a folder. Use one file instead.':F.msg||'No folder chosen. If Android clears the app, your recordings and history are lost.';
+F.notify=()=>{const e=$('#fl');if(e)e.textContent=folderLine()};
+const safeBox=n=>`<h2>Safe copy</h2><p id="fl">${esc(folderLine())}</p>${n?`<p class="soft small">Folder: ${esc(n)}</p>`:''}
+${canFolder()?`<button class="${F.dir?'':'primary '}wide" id="cf">${F.dir?'Change folder':'Choose a folder'}</button>${F.dir?'<div class="row"><button id="sn">Save now</button><button id="rs">Restore</button></div>':''}<label class="sw"><span>Keep my API key in the folder too</span><input type="checkbox" data-k="keyInFolder" ${S.set.keyInFolder?'checked':''}></label><p class="soft small">Off is safer: in the folder, the key is plain text that anyone using your phone could read.</p>`:''}
+<div class="row"><button id="ex">Save all to one file</button><button id="im">Restore from a file</button></div><input type="file" id="if" hidden><p class="soft small" id="sto"></p>`;
+function bindSafe(){on('#cf',()=>pickFolder(x=>{toast(x);settingsPage()}));
+  on('#sn',async()=>{await openFolder(true);if(F.state==='on'){await sync();if(F.state==='on')toast('Saved to your folder.')}});
+  on('#rs',async()=>{await openFolder(true);if(F.state==='on'){toast('Restoring.');try{toast(got(await restoreFolder())||'Nothing was missing.')}catch(e){toast('The folder could not be read. '+e.message)}}});
+  on('#ex',async e=>{const b=e.target;b.disabled=true;try{const a=document.createElement('a');a.href=URL.createObjectURL(await pack());a.download=`Ustaz Arabic Tutor backup ${new Date().toISOString().slice(0,10)}.tutor`;a.click()}catch(x){toast('The file could not be made. '+x.message)}b.disabled=false});
+  on('#im',()=>$('#if').click());on('#if',async e=>{const f=e.target.files[0];if(!f)return;try{toast(got(await unpack(f))||'Nothing was missing.');soon()}catch(x){toast(x instanceof SyntaxError?'This is not a backup from this app.':x.message)}},'change')}
 function lessonList(){page(`<h1>Lessons</h1>${S.units.map(u=>{const pass=(S.prog['unit'+u.unit]||{});return`<h2>Unit ${u.unit}: ${esc(u.title.en)} ${pass.passed?`<span class="pill">Passed ${pass.score} of 10</span>`:''}</h2>${u.lessons.map(l=>{const p=S.prog[l.id]||{};return`<button class="les ${p.done?'done':''}" data-l="${l.id}"><span class="n">${l.n}</span><span>${esc(l.title.en)}<br><span class="ar">${esc(l.title.ar)}</span></span>${p.at>0?'<span class="pill w">Started</span>':''}${recReady(l)?'<span class="pill">Audio ready</span>':''}</button>`}).join('')}<button class="wide" data-c="${u.unit}" ${KEY?'':'disabled'}>Take the unit check now</button>`}).join('')||'<p class="soft">No lessons yet.</p>'}`);
   V.querySelectorAll('[data-l]').forEach(b=>b.onclick=()=>detail(lessons().find(l=>l.id===b.dataset.l)));
   V.querySelectorAll('[data-c]').forEach(b=>b.onclick=()=>lessonPage(S.units.find(u=>u.unit==b.dataset.c).lessons.find(l=>l.unit_check),{mode:'check'}))}
@@ -145,7 +159,7 @@ ${S.units.map(n=>`<h2>Unit ${n.unit}: ${esc(n.title.en)}</h2><div class="list">$
 <p class="soft small">Tap a lesson to listen to a sample or download it again.</p>
 <label class="sw"><span>Use mobile data for recordings</span><input type="checkbox" id="mo" ${S.set.mobile?'checked':''}></label>
 <label class="f"><span>Download by itself while the app is open</span><select id="ah">${[[0,'Nothing, I will tap the button'],[2,'The next 2 lessons'],[5,'The next 5 lessons'],[999,'All lessons']].map(([q,n])=>`<option value="${q}" ${+S.set.ahead===q?'selected':''}>${n}</option>`).join('')}</select></label>
-<p class="soft small">${off?'The app and lessons open without internet.':'The app is still saving itself for use without internet.'} Recordings use ${mb} MB. The live tutor always needs internet.</p></div>`);scrollTo(0,y);
+<p class="soft small">${off?'The app and lessons open without internet.':'The app is still saving itself for use without internet.'} Recordings use ${mb} MB. The live tutor always needs internet.</p><p class="soft small" id="fl">${esc(folderLine())}</p></div>`);scrollTo(0,y);
   const begin=j=>{prepare(KEY,j);wake();setTimeout(()=>tab==='audio'&&!run&&audioPage(),200)};on('#mk',()=>begin(jobs));on('#sp',()=>{Q.on=false;audioPage()});
   V.querySelectorAll('[data-o]').forEach(b=>b.onclick=()=>{stopSound();audioPage.open=audioPage.open===b.dataset.o?'':b.dataset.o;audioPage()});
   on('#mo',e=>{S.set.mobile=e.target.checked;saveSet();autoAt=0;autoRecord();$('#qm').textContent=qLine()},'change');on('#ah',e=>{S.set.ahead=+e.target.value;saveSet();autoAt=0;autoRecord()},'change');
@@ -158,7 +172,7 @@ ${it.some(i=>i.own)?`<h2>Words you asked for</h2>${it.filter(i=>i.own).map(w=>`<
   V.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{const x=s[b.dataset.i];page(`<button class="plain" id="bk">Back to history</button><h1>${esc(x.title)}</h1>${x.missed.length?`<h2>To practice</h2>${x.missed.map(m=>`<p>${mix(m.replace(/^u\d\d-\w+(-c\d+)?: /,''))}</p>`).join('')}`:''}<h2>Transcript</h2><div class="log">${logHtml(x.log)||'<p class="soft">Nothing was said.</p>'}</div>`);on('#bk',()=>go('history'))})}
 
 // ---------- settings
-async function settingsPage(){let kept=false;try{kept=await navigator.storage.persisted()}catch{}
+async function settingsPage(){const fname=F.dir&&await get('kv','folderName');let kept=false;try{kept=await navigator.storage.persisted()}catch{}
   const s=S.set,sw=(k,t)=>`<label class="sw"><span>${t}</span><input type="checkbox" data-k="${k}" ${s[k]?'checked':''}></label>`,sel=(k,t,o)=>`<label class="f"><span>${t}</span><select data-k="${k}">${o.map(([v,n])=>`<option value="${esc(v)}" ${String(s[k])===String(v)?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`,tx=(k,t)=>`<label class="f"><span>${t}</span><input data-k="${k}" value="${esc(s[k])}" autocapitalize="off" autocomplete="off" spellcheck="false"></label>`;
   let mics=[];try{mics=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput'&&d.label)}catch{}
   page(`<h1>Settings</h1><h2>You</h2>${tx('name','Your name (optional)')}${sel('gender','The tutor speaks to you as',[['m','Masculine'],['f','Feminine']])}
@@ -167,7 +181,7 @@ async function settingsPage(){let kept=false;try{kept=await navigator.storage.pe
 <h2>Screen</h2>${sw('keepOn','Keep screen on')}${sw('showPhrase','Show the phrase with vowel marks')}${sw('showTr','Show transliteration')}${sw('showEn','Show English')}
 <h2>Car and microphone</h2>${sw('halfDuplex','Do not listen while the tutor is talking')}<p class="soft small">Keep this on in the car, or the tutor may hear itself from the speakers. Use the "Stop, my turn" button to cut in.</p>${sw('noisy','Ignore road noise')}${sel('mic','Microphone',[['','Automatic'],...mics.map(d=>[d.deviceId,d.label])])}<p class="soft small">${mics.length?'If car sound is poor, choose the phone microphone here.':'The list appears after your first live lesson.'}</p>
 <h2>Phone voice</h2><p>${arVoice()?`Arabic voice found: ${esc(arVoice().name)}.`:'No Arabic voice was listed. In Android settings, search for "Text-to-speech" and add Arabic.'}</p><button class="wide" id="tv">Test the phone voice</button>
-<h2>Backup</h2><button class="wide" id="ex">Save a backup file</button>${imp('Restore a backup')}<p class="soft small" id="sto"></p>
+${safeBox(fname)}
 <h2>App version</h2><p>Version ${await version()}. New versions arrive by themselves when you open the app.</p><button class="wide" id="cu">Check for updates</button>
 <h2>Google models</h2>${tx('liveModel','Live tutor')}${tx('liveBackup','Backup tutor')}${tx('ttsModel','Recordings')}${sw('ttsSecond','Also use a second recording model')}${tx('ttsModel2','Second recording model')}${tx('ttsDaily','Recordings per day for each model')}${sw('deleteOld','Delete recordings 30 lessons after finishing')}
 <button class="wide" id="df">Reset model names</button><p class="soft small">On Google's free tier, what you say may be used to improve Google's products. Keep work and private details out of your conversations.</p>`);
@@ -175,8 +189,8 @@ async function settingsPage(){let kept=false;try{kept=await navigator.storage.pe
   on('#cu',async()=>{toast('Checking for updates.');await checkUpdate(true);setTimeout(()=>{if(!fresh)toast('You have the newest version, or it is still loading.')},6000)});
   on('#fk',()=>KEY?keyPage('',true):keyPage());on('#gp',async()=>toast(await toVault(KEY)?'If Chrome asks, tap Save.':'This phone does not offer it here.'));
   on('#tv',async()=>{await phoneSay('This is the phone voice.','en');await phoneSay('أَهْلًا وَسَهْلًا. كَيْفَ الْحَال؟','ar',.85)});
-  on('#ex',async()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(await backup())],{type:'application/json'}));a.download=`Ustaz Arabic Tutor backup ${new Date().toISOString().slice(0,10)}.json`;a.click()});
-  on('#df',()=>{for(const k of['liveModel','liveBackup','ttsModel','ttsModel2','ttsDaily'])s[k]=DEFAULTS[k];saveSet();settingsPage()});bindImp();
+  bindSafe();
+  on('#df',()=>{for(const k of['liveModel','liveBackup','ttsModel','ttsModel2','ttsDaily'])s[k]=DEFAULTS[k];saveSet();settingsPage()});
   try{const e=await navigator.storage.estimate(),p=await navigator.storage.persisted();$('#sto').textContent=`Using ${Math.round(e.usage/1e6)} MB. ${p?'Android will not clear it by itself.':'Install the app to the home screen so Android keeps it safe.'}`}catch{}}
 
 // ---------- updates: fetched by the app itself, applied when no lesson, review or download is running
@@ -189,4 +203,4 @@ async function startUpdates(){const sw=navigator.serviceWorker;if(!sw)return;con
 const version=async()=>{try{return(await caches.keys()).filter(k=>k.startsWith('tutor-v')).map(k=>+k.slice(7)).sort((a,b)=>b-a)[0]||'?'}catch{return'?'}};
 
 addEventListener('beforeunload',e=>{if(run&&!run.over)e.preventDefault()});
-(async()=>{try{await load();await getLessons();await indexAudio();cleanOld()}catch(e){page(`<h1>Storage problem</h1><p>${esc(e&&e.message)}</p>`);return}voices();openWithSaved();startUpdates()})();
+(async()=>{try{await load();await getLessons();await indexAudio();cleanOld()}catch(e){page(`<h1>Storage problem</h1><p>${esc(e&&e.message)}</p>`);return}voices();await openFolder(false);openWithSaved();startUpdates()})();
