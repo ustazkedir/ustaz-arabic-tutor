@@ -1,5 +1,5 @@
 import {S,load,saveSet,saveProg,lessons,unitOf,nextLesson,due,all,get,put,del,syncLessons,grade,DEFAULTS} from './store.js';
-import {api,indexAudio,tracks,prepare,Q,usage,cleanOld,unlock,say,arVoice,voices,Player,reviewCues,phoneSay,recorded,stopSound,trackReady,goodFirst} from './sound.js';
+import {api,indexAudio,tracks,prepare,Q,usage,cleanOld,unlock,say,arVoice,voices,Player,reviewCues,phoneSay,recorded,stopSound,trackReady,goodFirst,commonTrack} from './sound.js';
 import {Run} from './run.js';
 import {F,canFolder,openFolder,choose,restoreFolder,sync,soon,pack,unpack} from './folder.js';
 let KEY='',keyOk=false,run=null,lock=null,tab='home';
@@ -50,7 +50,7 @@ async function home(){const l=nextLesson(),d=await due(60),ses=await all('sessio
 <button class="wide" id="lt" ${KEY?'':'disabled'}>Talk about this lesson</button>
 <div class="row"><button id="tu">Skip to the tutor</button>${cont?'<button id="re">Start over</button>':''}</div>`:`<h1>All lessons done</h1><p>The next unit appears here after the app is updated.</p>`}
 ${!KEY&&l?'<p class="note">No key entered, so only the recordings will play.</p>':''}${modelNote?`<p class="note">${esc(modelNote)}</p>`:''}
-${l&&!ready?`<p class="note">${KEY?'The recordings for this lesson are not ready, so the live tutor teaches the whole lesson.':"The recordings are not ready, so the phone's own voice reads the Arabic. It makes mistakes."}</p>`:''}<button class="stat" id="sb">Recordings ready for ${nr} of ${nt} lessons${bar(nr,nt)}</button><p class="soft small" id="qh">${esc(qLine())}</p>
+${l&&!ready?`<p class="note">${KEY&&trackReady(l,'w')&&trackReady(l,'d')?"The English voice for this lesson is not ready yet, so the phone's voice reads it.":KEY?'The recordings for this lesson are not ready, so the live tutor teaches the missing part.':"The recordings are not ready, so the phone's own voice reads the Arabic. It makes mistakes."}</p>`:''}<button class="stat" id="sb">Recordings ready for ${nr} of ${nt} lessons${bar(nr,nt)}</button><p class="soft small" id="qh">${esc(qLine())}</p>
 <div class="row" style="margin-top:14px"><button id="fr">Free conversation</button><button id="rv" ${d.length?'':'disabled'}>Review ${d.length?d.length+' words':''}</button></div>
 <label class="sw"><span>Keep screen on</span><input type="checkbox" id="ko" ${S.set.keepOn?'checked':''}></label>
 <p class="soft small">${ses.length?`${minT(wk)} in the last 7 days.`:'Set this up while parked. In the car, everything works by voice.'}</p>`);
@@ -62,9 +62,9 @@ const onMobile=()=>{const c=navigator.connection;return!!(c&&c.type==='cellular'
 const qLine=()=>Q.on?(run?'Recordings wait until the lesson ends.':blocked()?'Waiting for Wi-Fi, because mobile data is switched off for recordings.':Q.msg+' Keep the app open.'):Q.err?'Recordings: '+Q.err:'';
 let autoAt=0;
 async function autoRecord(){if(!KEY||!keyOk||Q.on||!+S.set.ahead||blocked()||Date.now()-autoAt<6e5)return;
-  const have=new Set((await all('audioMeta')).map(m=>m.key)),jobs=lessons().filter(l=>!(S.prog[l.id]||{}).done).slice(0,+S.set.ahead).flatMap(tracks).filter(t=>!have.has(t.key));if(!jobs.length||Q.on)return;autoAt=Date.now();prepare(KEY,jobs)}
+  const have=new Set((await all('audioMeta')).map(m=>m.key)),jobs=lessons().filter(l=>!(S.prog[l.id]||{}).done).slice(0,+S.set.ahead).flatMap(tracks);jobs.unshift(commonTrack());for(let i=jobs.length;i--;)if(have.has(jobs[i].key))jobs.splice(i,1);if(!jobs.length||Q.on)return;autoAt=Date.now();prepare(KEY,jobs)}
 Q.hold=()=>!!run||blocked();
-const recReady=l=>trackReady(l,'w')&&trackReady(l,'d'),bar=(n,of)=>`<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${of}" aria-valuenow="${n}"><i style="width:${of?n/of*100:0}%"></i></div>`;
+const recReady=l=>['w','d','e'].every(k=>trackReady(l,k)),bar=(n,of)=>`<div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="${of}" aria-valuenow="${n}"><i style="width:${of?n/of*100:0}%"></i></div>`;
 Q.notify=()=>{wake();soon();if(run)return;const h=$('#qh');if(h){h.textContent=qLine();if(!Q.on&&tab==='home')home();return}
   if(tab==='audio'){const q=$('#qm');if(q&&Q.on&&$('#sp')&&Q.job===audioPage.job){q.textContent=qLine();return}if(q){audioPage.job=Q.job;audioPage()}}};
 
@@ -73,7 +73,7 @@ async function wake(){try{if(S.set.keepOn&&(run||rv||Q.on)&&document.visibilityS
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')sync();if(document.visibilityState==='visible'){wake();if(run&&run.auto&&run.paused){run.auto=false;const r=run;setTimeout(()=>r===run&&r.resume(),800)}}else if(run&&!run.paused){run.pause();run.auto=true}});
 
 // ---------- lesson
-const LABEL={connecting:['wait','Connecting'],reconnecting:['wait','Reconnecting'],listening:['listen','Listening'],speaking:['speak','Speaking'],thinking:['wait','Thinking'],paused:['','Paused'],error:['err','Stopped']};
+const LABEL={connecting:['wait','Connecting'],reconnecting:['wait','Reconnecting'],weak:['wait','Weak signal'],listening:['listen','Listening'],speaking:['speak','Speaking'],thinking:['wait','Thinking'],paused:['','Paused'],error:['err','Stopped']};
 async function lessonPage(l,o){await unlock();T.hidden=true;const s=S.set;
   page(`<div class="live"><div class="top"><span id="pt"></span><span id="ck"></span></div><div class="bar"><i id="pb"></i></div>
 <div class="status"><span class="dot wait" id="dt"></span><span id="sl">Starting</span></div>
@@ -87,12 +87,12 @@ async function lessonPage(l,o){await unlock();T.hidden=true;const s=S.set;
     tutor(t){const e=$('#say');if(!e)return;e.classList.toggle('long',t.length>170);e.innerHTML=`<p dir="${/[a-z]/i.test(t)?'ltr':'rtl'}">${mix(t)}</p>`;e.scrollTop=1e6},
     user(t){const e=$('#you');if(e){e.innerHTML='You: '+mix(t);e.scrollTop=1e6}},
     phrase(p){const e=$('#ph');if(!e||!s.showPhrase)return;e.hidden=false;e.innerHTML=`<div class="ar">${esc(p.ar)}</div>${s.showTr?`<div class="tr">${esc(p.tr)}</div>`:''}${s.showEn&&p.en?`<div class="soft small">${mix(p.en)}</div>`:''}`},
-    state(st,label){if(!$('#dt'))return;const k=st+(label||'');if(k===last)return;last=k;const[c,t]=LABEL[st]||['',''];$('#dt').className='dot '+c;$('#sl').textContent=label||t;$('#bP').textContent=st==='paused'||r.fatal?'Continue':'Pause';$('#mt').hidden=!(st==='speaking'&&r.live&&!r.fallback);if('mediaSession'in navigator)navigator.mediaSession.playbackState=st==='paused'?'paused':'playing'},
+    state(st,label){if(!$('#dt'))return;const k=st+(label||'');if(k===last)return;last=k;const[c,t]=LABEL[st]||['',''];$('#dt').className='dot '+c;$('#sl').textContent=label||t;$('#bP').textContent=st==='paused'||r.fatal?'Continue':'Pause';const mt=$('#mt');mt.hidden=!(r.live&&!r.fallback&&(st==='speaking'||st==='listening'));mt.textContent=st==='speaking'?'Stop, my turn':'I am done';mt.dataset.a=st;if('mediaSession'in navigator)navigator.mediaSession.playbackState=st==='paused'?'paused':'playing'},
     level(v){const d=$('#dt');if(d)d.style.transform=`scale(${1+Math.min(1,v*8)})`},
     part(t,i,n){$('#pt').textContent=n>1?`${t}, part ${i+1} of ${n}`:t},
     clock(a,b){const e=$('#ck');if(!e)return;if(o.mode==='free'){e.textContent=mins(a)+' min';return}e.textContent=Math.max(0,Math.ceil((b-a)/60))+' min left';$('#pb').style.width=Math.min(100,a/b*100)+'%'},
     note:toast,end:summary},o);
-  on('#bR',()=>r.repeat());on('#bS',()=>r.slower());on('#mt',()=>r.myTurn());on('#bK',()=>r.skip());
+  on('#bR',()=>r.repeat());on('#bS',()=>r.slower());on('#mt',e=>e.target.dataset.a==='speaking'?r.myTurn():r.live&&r.live.doneTalking());on('#bK',()=>r.skip());
   on('#bP',()=>{if(r.fatal){r.dropLive();r.fatal=false;r.openLive()}else r.paused?r.resume():r.pause()});
   on('#bE',()=>r.finish(true));on('#ko',e=>{S.set.keepOn=e.target.checked;saveSet();wake()},'change');
   on('#bT',()=>{const f=$('#tf');f.hidden=!f.hidden;if(!f.hidden)$('#ti').focus()});on('#tf',e=>{e.preventDefault();const t=$('#ti').value.trim();if(t){if(r.live)r.type(t);else toast('The tutor is not on yet.');$('#ti').value=''}},'submit');
@@ -139,23 +139,23 @@ ${l.new_words.length?`<h2>New words</h2>${l.new_words.map(W).join('')}`:''}<h2>R
   V.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{stopSound();if(!recorded(b.dataset.s))toast("This recording is not ready. This is the phone's voice, which makes mistakes.");say(b.dataset.s,'ar')})}
 
 // ---------- audio
-const IC={w:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 3.5 4.7v13.6c3.5-.2 6.5.3 8.5 1.8 2-1.5 5-2 8.5-1.8V4.7C17 4.500 14 5 12 6.500zM12 6.500v13.600"/></svg>',d:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.500 4.500h11v8h-6l-3 2.700v-2.700h-2zM17.500 9h3v8h-2v2.700l-3-2.700h-5v-2"/></svg>',
+const IC={w:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 3.5 4.7v13.6c3.5-.2 6.5.3 8.5 1.8 2-1.5 5-2 8.5-1.8V4.7C17 4.500 14 5 12 6.500zM12 6.500v13.600"/></svg>',e:'<b class="en" aria-hidden="true">EN</b>',d:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.500 4.500h11v8h-6l-3 2.700v-2.700h-2zM17.500 9h3v8h-2v2.700l-3-2.700h-5v-2"/></svg>',
   ok:'<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 10.500l3.500 3.500L15 6.500"/></svg>',no:'<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8"/></svg>'};
-const NAME={w:'Words',d:'Conversation'};
+const NAME={w:'Words',d:'Conversation',e:'English voice'};
 async function audioPage(){const y=audioPage.on&&$('#dl')?scrollY:0;audioPage.on=true;
-  const metas=Object.fromEntries((await all('audioMeta')).map(m=>[m.key,m])),u=await usage(),A=lessons(),T=A.flatMap(tracks),good=k=>metas[k]&&metas[k].ok,jobs=T.filter(t=>!good(t.key)),nr=T.length-jobs.length;
+  const metas=Object.fromEntries((await all('audioMeta')).map(m=>[m.key,m])),u=await usage(),A=lessons(),T=A.length?[commonTrack(),...A.flatMap(tracks)]:[],good=k=>metas[k]&&metas[k].ok,jobs=T.filter(t=>!good(t.key)),nr=T.length-jobs.length;
   const ms=[S.set.ttsModel,...(S.set.ttsSecond?[S.set.ttsModel2]:[])],cap=ms.length*S.set.ttsDaily,left=cap-ms.reduce((n,m)=>n+Math.min(S.set.ttsDaily,u[m]||0),0),mb=Math.round(Object.values(metas).reduce((n,m)=>n+m.sec*m.sr*2,0)/1e6);
   let off=false;try{off=!!(await caches.match('unit-01.json',{ignoreSearch:true}))}catch{}
   if(tab!=='audio'||run)return;
   const x=new Date(),pt=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',hour:'numeric',minute:'numeric',hourCycle:'h23'}).formatToParts(x),v=t=>+pt.find(q=>q.type===t).value,reset=new Date(Math.round((+x+(1440-v('hour')*60-v('minute'))*6e4)/36e5)*36e5).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
   const cell=(l,k)=>{const key=l.id+':'+k,st=Q.on&&Q.job===key?'go':good(key)?'ok':'no';return`<span class="cel" role="img" aria-label="${NAME[k]}: ${{go:'downloading',ok:'ready',no:'not ready'}[st]}">${IC[k]}<i class="bx ${st}">${st==='go'?'':IC[st]}</i></span>`};
-  const more=l=>`<div class="more">${['w','d'].map(k=>{const key=l.id+':'+k;return`<div class="row"><span>${NAME[k]}${metas[key]&&!good(key)?', uneven':''}</span>${good(key)?`<button class="plain fit" data-p="${key}">Listen</button>`:''}<button class="plain fit" data-r="${key}" ${KEY&&!Q.on?'':'disabled'}>${metas[key]?'Download again':'Download'}</button></div>`}).join('')}</div>`;
+  const more=l=>`<div class="more">${['w','d','e'].map(k=>{const key=l.id+':'+k;return`<div class="row"><span>${NAME[k]}${metas[key]&&!good(key)?', uneven':''}</span>${good(key)?`<button class="plain fit" data-p="${key}">Listen</button>`:''}<button class="plain fit" data-r="${key}" ${KEY&&!Q.on?'':'disabled'}>${metas[key]?'Download again':'Download'}</button></div>`}).join('')}</div>`;
   page(`<div id="dl"><h1>Downloads</h1>
-<p class="keyline"><span>${IC.w} Words</span><span>${IC.d} Conversation</span><span><i class="bx ok">${IC.ok}</i> Ready</span><span><i class="bx no">${IC.no}</i> Not yet</span></p>
+<p class="keyline"><span>${IC.w} Words</span><span>${IC.d} Conversation</span><span>${IC.e} English</span><span><i class="bx ok">${IC.ok}</i> Ready</span><span><i class="bx no">${IC.no}</i> Not yet</span></p>
 ${Q.on?'<button class="wide" id="sp">Stop</button>':`<button class="primary wide" id="mk" ${KEY&&jobs.length?'':'disabled'}>${jobs.length?`Download ${jobs.length===T.length?'all':'missing'} recordings (${jobs.length})`:'All recordings are ready'}</button>`}
 ${bar(nr,T.length)}<p class="soft small">${nr} of ${T.length} recordings ready. ${left} of ${cap} free ones left today, renewed at ${reset}.${KEY?'':' Enter your key in Settings first.'}</p>
 <p id="qm" class="${Q.on||Q.err?'note':''}">${esc(qLine())}</p>
-${S.units.map(n=>`<h2>Unit ${n.unit}: ${esc(n.title.en)}</h2><div class="list">${n.lessons.map(l=>`<button class="ln" data-o="${l.id}" aria-expanded="${audioPage.open===l.id}"><b>${l.n}</b><span>${esc(l.title.en)}</span>${cell(l,'w')}${cell(l,'d')}</button>${audioPage.open===l.id?more(l):''}`).join('')}</div>`).join('')}
+${S.units.map(n=>`<h2>Unit ${n.unit}: ${esc(n.title.en)}</h2><div class="list">${n.lessons.map(l=>`<button class="ln" data-o="${l.id}" aria-expanded="${audioPage.open===l.id}"><b>${l.n}</b><span>${esc(l.title.en)}</span>${cell(l,'w')}${cell(l,'d')}${cell(l,'e')}</button>${audioPage.open===l.id?more(l):''}`).join('')}</div>`).join('')}
 <p class="soft small">Tap a lesson to listen to a sample or download it again.</p>
 <label class="sw"><span>Use mobile data for recordings</span><input type="checkbox" id="mo" ${S.set.mobile?'checked':''}></label>
 <label class="f"><span>Download by itself while the app is open</span><select id="ah">${[[0,'Nothing, I will tap the button'],[2,'The next 2 lessons'],[5,'The next 5 lessons'],[999,'All lessons']].map(([q,n])=>`<option value="${q}" ${+S.set.ahead===q?'selected':''}>${n}</option>`).join('')}</select></label>
@@ -163,7 +163,7 @@ ${S.units.map(n=>`<h2>Unit ${n.unit}: ${esc(n.title.en)}</h2><div class="list">$
   const begin=j=>{prepare(KEY,j);wake();setTimeout(()=>tab==='audio'&&!run&&audioPage(),200)};on('#mk',()=>begin(jobs));on('#sp',()=>{Q.on=false;audioPage()});
   V.querySelectorAll('[data-o]').forEach(b=>b.onclick=()=>{stopSound();audioPage.open=audioPage.open===b.dataset.o?'':b.dataset.o;audioPage()});
   on('#mo',e=>{S.set.mobile=e.target.checked;saveSet();autoAt=0;autoRecord();$('#qm').textContent=qLine()},'change');on('#ah',e=>{S.set.ahead=+e.target.value;saveSet();autoAt=0;autoRecord()},'change');
-  V.querySelectorAll('[data-p]').forEach(b=>b.onclick=async()=>{stopSound();for(const q of metas[b.dataset.p].segs.slice(0,5)){if(!b.isConnected)return;toast(q.t);await say(q.t,'ar');await new Promise(r=>setTimeout(r,500))}});
+  V.querySelectorAll('[data-p]').forEach(b=>b.onclick=async()=>{stopSound();for(const q of metas[b.dataset.p].segs.slice(0,5)){if(!b.isConnected)return;toast(q.t);await say(q.t,b.dataset.p.endsWith(':e')?'en':'ar');await new Promise(r=>setTimeout(r,500))}});
   V.querySelectorAll('[data-r]').forEach(b=>b.onclick=()=>{if(left<1){toast(`No free recordings left today. They are renewed at ${reset}.`);return}begin(T.filter(t=>t.key===b.dataset.r))})}
 
 // ---------- history
@@ -172,12 +172,12 @@ ${it.some(i=>i.own)?`<h2>Words you asked for</h2>${it.filter(i=>i.own).map(w=>`<
   V.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>{const x=s[b.dataset.i];page(`<button class="plain" id="bk">Back to history</button><h1>${esc(x.title)}</h1>${x.missed.length?`<h2>To practice</h2>${x.missed.map(m=>`<p>${mix(m.replace(/^u\d\d-\w+(-c\d+)?: /,''))}</p>`).join('')}`:''}<h2>Transcript</h2><div class="log">${logHtml(x.log)||'<p class="soft">Nothing was said.</p>'}</div>`);on('#bk',()=>go('history'))})}
 
 // ---------- settings
-async function settingsPage(){const fname=F.dir&&await get('kv','folderName');let kept=false;try{kept=await navigator.storage.persisted()}catch{}
+async function settingsPage(){const fname=F.dir&&await get('kv','folderName');const ll=await get('kv','lastLive');let kept=false;try{kept=await navigator.storage.persisted()}catch{}
   const s=S.set,sw=(k,t)=>`<label class="sw"><span>${t}</span><input type="checkbox" data-k="${k}" ${s[k]?'checked':''}></label>`,sel=(k,t,o)=>`<label class="f"><span>${t}</span><select data-k="${k}">${o.map(([v,n])=>`<option value="${esc(v)}" ${String(s[k])===String(v)?'selected':''}>${esc(n)}</option>`).join('')}</select></label>`,tx=(k,t)=>`<label class="f"><span>${t}</span><input data-k="${k}" value="${esc(s[k])}" autocapitalize="off" autocomplete="off" spellcheck="false"></label>`;
   let mics=[];try{mics=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audioinput'&&d.label)}catch{}
   page(`<h1>Settings</h1><h2>You</h2>${tx('name','Your name (optional)')}${sel('gender','The tutor speaks to you as',[['m','Masculine'],['f','Feminine']])}
 <h2>Key</h2><p>${KEY?`Your key is saved on this phone${kept?' and protected from automatic clean-up':''}.`:'No key entered.'}</p><button class="wide" id="fk">${KEY?'Use a different API key':'Enter a key'}</button>${KEY&&vault()?'<button class="wide" id="gp">Save a copy in Google Password Manager</button>':''}
-<h2>Tutor</h2>${sel('english','Balance of languages',[[75,'Mostly English'],[60,'More English than Arabic'],[40,'More Arabic than English'],[15,'Almost all Arabic']])}${sel('pace','Speaking pace',[['normal','Calm'],['slow','Slow']])}${sel('wait','How long the tutor waits while you think',[[800,'Short'],[1300,'Medium'],[2000,'Long']])}${sel('voice','Voice',['Kore','Aoede','Leda','Sulafat','Charon','Puck','Orus','Iapetus'].map(v=>[v,v]))}
+<h2>Tutor</h2>${sel('english','Balance of languages',[[75,'Mostly English'],[60,'More English than Arabic'],[40,'More Arabic than English'],[15,'Almost all Arabic']])}${sel('pace','Speaking pace',[['normal','Calm'],['slow','Slow']])}${sel('wait','How long you can pause before the tutor replies',[[1300,'1.3 seconds, for quick talk'],[2000,'2 seconds'],[3000,'3 seconds'],[4000,'4 seconds'],[5000,'5 seconds']])}<p class="soft small">A longer pause also means the tutor answers that much later each time. Tap "I am done" in a lesson to skip the wait.${ll?` Last lesson: ${esc(ll.model)}, ${ll.level===0?'your pause setting was used':ll.level===1?'pause limited to 2 seconds by Google':'Google did not accept the pause setting'}.`:''}</p>${sel('voice','Voice',['Kore','Aoede','Leda','Sulafat','Charon','Puck','Orus','Iapetus'].map(v=>[v,v]))}
 <h2>Screen</h2>${sw('keepOn','Keep screen on')}${sw('showPhrase','Show the phrase with vowel marks')}${sw('showTr','Show transliteration')}${sw('showEn','Show English')}
 <h2>Car and microphone</h2>${sw('halfDuplex','Do not listen while the tutor is talking')}<p class="soft small">Keep this on in the car, or the tutor may hear itself from the speakers. Use the "Stop, my turn" button to cut in.</p>${sw('noisy','Ignore road noise')}${sel('mic','Microphone',[['','Automatic'],...mics.map(d=>[d.deviceId,d.label])])}<p class="soft small">${mics.length?'If car sound is poor, choose the phone microphone here.':'The list appears after your first live lesson.'}</p>
 <h2>Phone voice</h2><p>${arVoice()?`Arabic voice found: ${esc(arVoice().name)}.`:'No Arabic voice was listed. In Android settings, search for "Text-to-speech" and add Arabic.'}</p><button class="wide" id="tv">Test the phone voice</button>

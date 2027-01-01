@@ -9,9 +9,9 @@ export const all=s=>tx(s,'readonly',o=>o.getAll());
 export const keys=s=>tx(s,'readonly',o=>o.getAllKeys());
 export const put=(s,v,k)=>tx(s,'readwrite',o=>k===undefined?o.put(v):o.put(v,k));
 export const del=(s,k)=>tx(s,'readwrite',o=>o.delete(k));
-export const DEFAULTS={name:'',gender:'m',keepOn:true,showTr:true,showEn:true,showPhrase:true,english:60,pace:'normal',wait:1300,noisy:true,halfDuplex:true,mic:'',voice:'Kore',liveModel:'gemini-4-live',liveBackup:'gemini-3.8-live',ttsModel:'gemini-3.8-flash-tts',ttsModel2:'gemini-3.8-flash-lite-tts',ttsSecond:true,ttsDaily:10,ahead:2,mobile:true,keyInFolder:false,deleteOld:true};
+export const DEFAULTS={name:'',gender:'m',keepOn:true,showTr:true,showEn:true,showPhrase:true,english:60,pace:'normal',wait:3000,waitNew:true,noisy:true,halfDuplex:true,mic:'',voice:'Kore',liveModel:'gemini-4-live',liveBackup:'gemini-3.8-live',ttsModel:'gemini-3.8-flash-tts',ttsModel2:'gemini-3.8-flash-lite-tts',ttsSecond:true,ttsDaily:10,ahead:2,mobile:true,keyInFolder:false,deleteOld:true};
 export const S={set:{...DEFAULTS},prog:{},units:[]};
-export async function load(){S.set={...DEFAULTS,...(await get('kv','settings')||{})};S.prog=await get('kv','progress')||{};S.units=(await all('units')).sort((a,b)=>a.unit-b.unit)}
+export async function load(){const st=await get('kv','settings')||{};if(!st.waitNew)delete st.wait;S.set={...DEFAULTS,...st};S.prog=await get('kv','progress')||{};S.units=(await all('units')).sort((a,b)=>a.unit-b.unit)}
 export const saveSet=()=>put('kv',S.set,'settings');
 export const saveProg=()=>put('kv',S.prog,'progress');
 export const lessons=()=>S.units.flatMap(u=>u.lessons);

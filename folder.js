@@ -3,7 +3,7 @@ import {S,get,put,all,DEFAULTS,saveProg,saveSet,load} from './store.js';
 import {wav,readPcm,indexAudio} from './sound.js';
 export const F={dir:null,state:'none',msg:'',at:0,busy:false,notify(){}};
 export const canFolder=()=>'showDirectoryPicker'in window;
-const SUB='Ustaz Arabic Tutor',DATA='tutor-data.json',COPY='tutor-data-copy.json',base=k=>k.replace(':w','-words').replace(':d','-conversation');
+const SUB='Ustaz Arabic Tutor',DATA='tutor-data.json',COPY='tutor-data-copy.json',base=k=>k.replace(':w','-words').replace(':d','-conversation').replace(':e','-english');
 let saved={},last='',timer=0,again=false;
 
 export async function data(){return{schema:'tutor-data/1',settings:S.set,progress:S.prog,items:await all('items'),sessions:(await all('sessions')).slice(-400),...(S.set.keyInFolder?{key:await get('kv','apiKey')||''}:{})}}
@@ -28,7 +28,7 @@ export async function choose(){const h=await window.showDirectoryPicker({id:'tut
   F.dir=d;F.where=d===h?h.name:h.name+' / '+SUB;F.state='on';F.msg='';last='';await put('kv',d,'folder');await put('kv',F.where,'folderName');const r=await restoreFolder();await sync();return r}
 export async function restoreFolder(){let rec=0,ses=0,key='',found=false;saved={};
   for(const n of[DATA,COPY]){try{const r=await merge(JSON.parse(await(await read(n)).text()));ses=r.sessions;key=r.key;found=true;break}catch{}}
-  for await(const[n,h]of F.dir.entries()){if(!/^u\d\d-l\d\d-(words|conversation)\.json$/.test(n))continue;
+  for await(const[n,h]of F.dir.entries()){if(!/^u\d\d-l\d\d-(words|conversation|english)\.json$/.test(n))continue;
     try{const m=JSON.parse(await(await h.getFile()).text()),f=await read(n.replace('.json','.wav')),{pcm,sr}=readPcm(new Uint8Array(await f.arrayBuffer()));if(!m.ok||pcm.length!==m.len||sr!==m.sr)continue;saved[m.key]=m.made;if(await putTrack(m,pcm.buffer))rec++}catch{}}
   await put('kv',saved,'folderSaved');await indexAudio();return{rec,ses,key,found}}
 export async function sync(){if(F.state!=='on')return;if(F.busy){again=true;return}F.busy=true;

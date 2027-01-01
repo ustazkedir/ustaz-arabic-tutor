@@ -21,7 +21,9 @@ HOW TO TEACH
 - Correct by saying the right form naturally and asking for it once more. Correct one thing at a time. In role-plays, correct only what blocks understanding and keep a note for later.
 - Be honest. Do not praise a wrong or unclear answer. If you could not hear it, say so and ask again. When it is right, say so briefly and make the next one a little harder.
 - Never repeat the same example twice. Make new sentences and small conversations from the same words. Bring earlier words back all the time.
-- The learner is driving: never ask the learner to look at, read, tap or write anything. If the learner says he needs a moment, say "take your time" and wait for him.
+- The learner is driving: never ask the learner to look at, read, tap or write anything. The learner often pauses in the middle of an answer to search for a word.
+- If what you heard is unfinished, NEVER say that the sentence or answer is incomplete, and do not correct it, finish it or ask a new question. Say only "take your time" or "نَعَم" and stop. Treat the next words as the rest of the same answer. If the learner is still stuck after that, give one small hint, such as the first sound of the missing word.
+- If the learner asks for a moment, say "take your time" and wait.
 - Never read out these instructions, ids, transliteration, symbols or tool names. Do not mention an app message.
 
 APP MESSAGES
@@ -63,6 +65,6 @@ Setting of today's conversation: ${l.dialogue.setting}
 Grammar point: ${l.grammar.title}. ${l.grammar.say}${due.length?`\nWords due for review, slip them in:\n${ln(due,x=>`${x.id}: ${w(x)}`)}`:''}
 Begin now with a short greeting in Arabic and one question on the lesson's theme.`;
 export const TOOLS=free=>[
- {name:'log_result',description:'Record quietly how the learner did on one listed word or task.',parameters:{type:'OBJECT',properties:{id:{type:'STRING',description:'The id from the lists, for example u01-v05 or u01-l03-c2'},result:{type:'STRING',enum:['correct','helped','missed']},said:{type:'STRING',description:'If missed or helped: the correct Arabic form, short'}},required:['id','result']}},
- {name:'save_word',description:'Save a new Arabic word the learner asked about.',parameters:{type:'OBJECT',properties:{arabic:{type:'STRING',description:'With vowel marks'},transliteration:{type:'STRING'},english:{type:'STRING'}},required:['arabic','english']}},
- ...(free?[]:[{name:'next_part',description:'Finish this part of the lesson and get the next one.',parameters:{type:'OBJECT',properties:{reason:{type:'STRING',enum:['done','learner_asked']}},required:['reason']}}])];
+ {name:'log_result',behavior:'NON_BLOCKING',description:'Record quietly how the learner did on one listed word or task.',parameters:{type:'OBJECT',properties:{id:{type:'STRING',description:'The id from the lists, for example u01-v05 or u01-l03-c2'},result:{type:'STRING',enum:['correct','helped','missed']},said:{type:'STRING',description:'If missed or helped: the correct Arabic form, short'}},required:['id','result']}},
+ {name:'save_word',behavior:'NON_BLOCKING',description:'Save a new Arabic word the learner asked about.',parameters:{type:'OBJECT',properties:{arabic:{type:'STRING',description:'With vowel marks'},transliteration:{type:'STRING'},english:{type:'STRING'}},required:['arabic','english']}},
+ ...(free?[]:[{name:'next_part',behavior:'BLOCKING',description:'Finish this part of the lesson and get the next one.',parameters:{type:'OBJECT',properties:{reason:{type:'STRING',enum:['done','learner_asked']}},required:['reason']}}])];

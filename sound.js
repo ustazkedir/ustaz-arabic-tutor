@@ -2,6 +2,11 @@ import {S,get,put,all,del,lessons,norm} from './store.js';
 export const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 export const spoken=s=>s.replace(/\s*\/\s*/g,'، ').replace(/[«»]/g,'').replace(/الـ/g,'').replace(/\s*\.\.\.\s*/g,' ').trim();
 
+// English lines, cut into sentences so that each one can be recorded and found again
+export const sayEn=t=>t.replace(/\(.*?\)/g,'').replace(/\s*\/\s*/g,', ').replace(/\s+/g,' ').replace(/ ([.,?!])/g,'$1').trim()||t.replace(/[()]/g,'');
+export function sentences(t){const o=[];for(const p of t.split(/(?<=[.?!])\s+/)){if(o.length&&/\b(Dr|Mr|Ms|Mrs)\.$/.test(o[o.length-1]))o[o.length-1]+=' '+p;else if(p)o.push(p)}return o}
+export const COMMON=['First, words you know. Say each one before I do.','Now the new words. Repeat after the voice.','Now say these in Arabic.','Again, slowly, with the meaning.','Once more. Say each line after the voice.','A sound to practice.','The connection is weak. Let us review while we wait.','The free limit is reached for the moment. Let us review while we wait.'];
+
 // ---------- WAV helpers
 export function wav(pcm,sr){const h=new DataView(new ArrayBuffer(44)),n=pcm.length*2;const w=(o,s)=>[...s].forEach((c,i)=>h.setUint8(o+i,c.charCodeAt(0)));
   w(0,'RIFF');h.setUint32(4,36+n,true);w(8,'WAVEfmt ');h.setUint32(16,16,true);h.setUint16(20,1,true);h.setUint16(22,1,true);h.setUint32(24,sr,true);h.setUint32(28,sr*2,true);h.setUint16(32,2,true);h.setUint16(34,16,true);w(36,'data');h.setUint32(40,n,true);return new Blob([h,pcm],{type:'audio/wav'})}
@@ -43,13 +48,16 @@ async function clip(t){const h=idx.get(spoken(t));if(!h)return null;let r=cache.
 let el,url,curDone;
 export const element=()=>el||(el=new Audio());
 export function unlock(){const a=element();a.src=URL.createObjectURL(wav(new Int16Array(800),8000));return a.play().catch(()=>{})}
-export function playBlob(b,rate=1){return new Promise(ok=>{const a=element();stopSound();url&&URL.revokeObjectURL(url);url=URL.createObjectURL(b);const fin=()=>{if(curDone===fin){curDone=null;a.onended=a.onerror=null;ok()}};curDone=fin;a.onended=a.onerror=fin;a.src=url;a.preservesPitch=true;a.playbackRate=rate;a.play().catch(fin)})}
+export function playBlob(b,rate=1){return new Promise(ok=>{const a=element();quiet();url&&URL.revokeObjectURL(url);url=URL.createObjectURL(b);const fin=()=>{if(curDone===fin){curDone=null;a.onended=a.onerror=null;ok()}};curDone=fin;a.onended=a.onerror=fin;a.src=url;a.preservesPitch=true;a.playbackRate=rate;a.play().catch(fin)})}
 export function voices(){try{return speechSynthesis.getVoices()}catch{return[]}}
 export const arVoice=()=>{const v=voices().filter(v=>/^ar/i.test(v.lang));return v.find(v=>/SA|001/.test(v.lang))||v[0]};
 export function phoneSay(t,lang,rate=1){return new Promise(ok=>{if(!('speechSynthesis'in window))return ok(false);const u=new SpeechSynthesisUtterance(spoken(t));u.lang=lang==='ar'?'ar-SA':'en-US';const v=lang==='ar'?arVoice():voices().find(v=>/^en[-_]US/i.test(v.lang));if(v)u.voice=v;u.rate=rate;
   let started=false;const fin=r=>{if(curDone===stop){curDone=null}clearTimeout(tm);ok(r)};const stop=()=>fin(false);curDone=stop;u.onstart=()=>started=true;u.onend=()=>fin(true);u.onerror=()=>fin(started);const tm=setTimeout(()=>{speechSynthesis.cancel();fin(started)},3500+t.length*190/rate);speechSynthesis.speak(u)})}
-export function stopSound(){const f=curDone;try{el&&el.pause()}catch{}try{speechSynthesis.cancel()}catch{}if(f)f()}
-export async function say(t,lang,rate=1){if(lang==='ar'){const b=await clip(t);if(b)return playBlob(b,rate)}return phoneSay(t,lang,lang==='ar'?rate*.85:rate)}
+let stops=0;
+export function stopSound(){stops++;quiet()}
+function quiet(){const f=curDone;try{el&&el.pause()}catch{}try{speechSynthesis.cancel()}catch{}if(f)f()}
+export async function say(t,lang,rate=1){if(lang==='en'){const p=sentences(sayEn(t));if(p.every(recorded)){const me=stops;for(const x of p){const b=await clip(x);if(me!==stops)return;if(b)await playBlob(b,rate);if(me!==stops)return;await sleep(120)}return}}
+  if(lang==='ar'){const b=await clip(t);if(b)return playBlob(b,rate)}return phoneSay(t,lang,lang==='ar'?rate*.85:rate)}
 
 // A list of cues with pauses. Works without internet.
 export class Player{
@@ -63,22 +71,25 @@ export class Player{
   slower(){this.rate=this.rate>.85?.78:1;this.repeat();return this.rate<1}
 }
 const think=t=>Math.min(9000,2600+spoken(t).length*75);
-const A=(o,x={})=>({lang:'ar',text:o.ar,show:{ar:o.ar,tr:o.tr,en:o.en},...x}),E=(t,x={})=>({lang:'en',text:t,show:{en:t},...x});
+const A=(o,x={})=>({lang:'ar',text:o.ar,show:{ar:o.ar,tr:o.tr,en:o.en},...x}),E=(t,x={})=>({lang:'en',text:sayEn(t),show:{en:t},...x});
 export function wordCues(l,extra=[]){const c=[];
   const rev=[...l.review_words,...extra.filter(d=>!l.review_words.some(r=>r.id===d.id))].slice(0,10);
-  if(rev.length){c.push(E('First, words you know. Say each one before I do.',{gap:900}));for(const w of rev){c.push(E(w.en.replace(/\(.*?\)/g,'').trim()||w.en,{gap:think(w.ar)}),A(w,{gap:900}));const x=w.example||w.ex;if(x)c.push(A(x,{gap:think(x.ar)}))}}
-  if(l.new_words.length){c.push(E(`Now ${l.new_words.length===1?'one new word':l.new_words.length+' new words'}. Repeat after the voice.`,{gap:900}));for(const w of l.new_words)c.push(A(w,{gap:700}),E(w.en,{gap:500}),A(w,{slow:true,gap:2600}),A(w.example,{gap:600}),E(w.example.en,{gap:500}),A(w.example,{slow:true,gap:think(w.example.ar)}))}
-  c.push(E('Now say these in Arabic.',{gap:800}));for(const r of l.recall)c.push(E(r.en,{gap:think(r.ar)+800}),A(r,{gap:1200}),A(r,{gap:think(r.ar)}));return c}
+  if(rev.length){c.push(E(COMMON[0],{gap:900}));for(const w of rev){c.push(E(w.en,{gap:think(w.ar)}),A(w,{gap:900}));const x=w.example||w.ex;if(x)c.push(A(x,{gap:think(x.ar)}))}}
+  if(l.new_words.length){c.push(E(COMMON[1],{gap:900}));for(const w of l.new_words)c.push(A(w,{gap:700}),E(w.en,{gap:500}),A(w,{slow:true,gap:2600}),A(w.example,{gap:600}),E(w.example.en,{gap:500}),A(w.example,{slow:true,gap:think(w.example.ar)}))}
+  c.push(E(COMMON[2],{gap:800}));for(const r of l.recall)c.push(E(r.en,{gap:think(r.ar)+800}),A(r,{gap:1200}),A(r,{gap:think(r.ar)}));return c}
 export function dialogueCues(l){const d=l.dialogue,c=[E(d.setting,{gap:900})];d.lines.forEach(x=>c.push(A(x,{who:x.speaker,gap:450})));
-  c.push(E('Again, slowly, with the meaning.',{gap:800}));d.lines.forEach(x=>c.push(A(x,{who:x.speaker,slow:true,gap:500}),E(x.en,{gap:900})));
-  c.push(E('Once more. Say each line after the voice.',{gap:800}));d.lines.forEach(x=>c.push(A(x,{who:x.speaker,gap:think(x.ar)})));
-  c.push(E(d.culture,{gap:800}));if(l.pronunciation){c.push(E('A sound to practice.',{gap:400}));l.pronunciation.items.forEach(t=>c.push({lang:'ar',text:t,slow:true,show:{ar:t},gap:2400}))}return c}
+  c.push(E(COMMON[3],{gap:800}));d.lines.forEach(x=>c.push(A(x,{who:x.speaker,slow:true,gap:500}),E(x.en,{gap:900})));
+  c.push(E(COMMON[4],{gap:800}));d.lines.forEach(x=>c.push(A(x,{who:x.speaker,gap:think(x.ar)})));
+  c.push(E(d.culture,{gap:800}));if(l.pronunciation){c.push(E(COMMON[5],{gap:400}));l.pronunciation.items.forEach(t=>c.push({lang:'ar',text:t,slow:true,show:{ar:t},gap:2400}))}return c}
 export function reviewCues(items){return items.flatMap(w=>[E(w.en,{gap:think(w.ar),item:w.id}),A(w,{gap:900,item:w.id}),...(w.ex?[A(w.ex,{gap:think(w.ex.ar),item:w.id})]:[])])}
 
 // ---------- making the recordings with Gemini
+const STYLE_EN='Warm, natural American English teacher. Calm and clear. Read each line on its own.';
 const uniq=a=>[...new Map(a.map(t=>[spoken(t),t])).values()];
 export function tracks(l){return[{key:l.id+':w',name:'Words',lines:uniq([...l.new_words.flatMap(w=>[w.ar,w.example.ar]),...l.review_words.flatMap(w=>[w.ar,w.example.ar]),...l.recall.map(r=>r.ar)]).map(t=>({t}))},
-  {key:l.id+':d',name:'Conversation',lines:[...l.dialogue.lines.map(x=>({t:x.ar,who:x.speaker})),...uniq((l.pronunciation||{items:[]}).items).map(t=>({t,who:l.dialogue.lines[0].speaker}))],voices:l.dialogue.voices}]}
+  {key:l.id+':d',name:'Conversation',lines:[...l.dialogue.lines.map(x=>({t:x.ar,who:x.speaker})),...uniq((l.pronunciation||{items:[]}).items).map(t=>({t,who:l.dialogue.lines[0].speaker}))],voices:l.dialogue.voices},
+  {key:l.id+':e',name:'English',style:STYLE_EN,lines:uniq([...wordCues(l),...dialogueCues(l)].filter(c=>c.lang==='en'&&!COMMON.includes(c.text)).flatMap(c=>sentences(c.text))).map(t=>({t}))}]}
+export const commonTrack=()=>({key:'u00-l00:e',name:'Spoken instructions',style:STYLE_EN,lines:COMMON.flatMap(sentences).map(t=>({t}))});
 export const ptDay=(d=new Date())=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles'}).format(d);
 const ROOT='https://generativelanguage.googleapis.com/v1beta/';
 export class ApiError extends Error{constructor(status,msg,retry){super(msg);this.status=status;this.retry=retry}}
@@ -88,7 +99,7 @@ export function findAudio(o){let hit=null;const walk=x=>{if(!x||typeof x!=='obje
 const STYLE='Clear, warm Modern Standard Arabic teacher. Unhurried. Pronounce every written vowel ending.';
 export function ttsBody(model,tr,voice){
   const two=!!tr.voices,sp=two?[...new Set(tr.lines.map(x=>x.who))]:[];
-  const content=two?tr.lines.map(x=>({type:'text',text:spoken(x.t)+' <long pause>',annotations:[{type:'speech_metadata',speaker:x.who,style:STYLE}]})):[{type:'text',text:tr.lines.map(x=>spoken(x.t)).join(' <long pause>\n'),annotations:[{type:'speech_metadata',style:STYLE}]}];
+  const content=two?tr.lines.map(x=>({type:'text',text:spoken(x.t)+' <long pause>',annotations:[{type:'speech_metadata',speaker:x.who,style:STYLE}]})):[{type:'text',text:tr.lines.map(x=>spoken(x.t)).join(' <long pause>\n'),annotations:[{type:'speech_metadata',style:tr.style||STYLE}]}];
   const pick={m:['Charon','Puck'],f:['Kore','Aoede']},used={m:0,f:0};
   return{model,input:[{type:'user_input',content}],response_format:{type:'audio'},generation_config:{speech_config:two&&sp.length>1?{speakers:sp.map(s=>{const g=tr.voices[s]||'m';return{speaker:s,voice:pick[g][used[g]++%2]}})}:[{voice}]}}}
 export async function makeTrack(key,model,tr){
@@ -96,7 +107,7 @@ export async function makeTrack(key,model,tr){
   const {sr,pcm}=readPcm(b64bytes(a.data),a.mimeType||a.mime_type||''),r=split(pcm,sr,tr.lines.map(x=>x.t));
   const rec={key:tr.key,sr,pcm:pcm.buffer},meta={key:tr.key,sr,ok:!!(r&&r.ok),segs:r?r.segs:[],sec:Math.round(pcm.length/sr),made:Date.now(),model};
   await put('audio',rec);await put('audioMeta',meta);cache.delete(tr.key);if(meta.ok)addIndex(meta);return meta}
-export async function cleanOld(){if(!S.set.deleteOld)return;const done=lessons().filter(l=>(S.prog[l.id]||{}).done);for(const l of done.slice(0,-30))for(const t of['w','d']){await del('audio',l.id+':'+t);await del('audioMeta',l.id+':'+t)}}
+export async function cleanOld(){if(!S.set.deleteOld)return;const done=lessons().filter(l=>(S.prog[l.id]||{}).done);for(const l of done.slice(0,-30))for(const t of['w','d','e']){await del('audio',l.id+':'+t);await del('audioMeta',l.id+':'+t)}}
 
 // Queue that respects the free limits: 3 per minute, 10,000 tokens per minute, 10 per day for each model.
 export const Q={hold:()=>false,on:false,msg:'',job:'',left:0,err:'',notify(){}};
@@ -107,7 +118,7 @@ export async function prepare(key,jobs){if(Q.on)return;Q.on=true;Q.err='';Q.left
     if(!free.length){Q.err=`Today's free recordings are used up. ${jobs.length} left. The limit resets at midnight Pacific time.`;break}
     const m=free.sort((a,b)=>(next[a]||0)-(next[b]||0))[0],wait=(next[m]||0)-now;
     if(wait>0){Q.msg=`Waiting ${Math.ceil(wait/1000)} seconds to stay inside the free limit.`;Q.notify();await sleep(Math.min(wait,1000));continue}
-    const tr=jobs[0];Q.job=tr.key;Q.msg=`Recording lesson ${+tr.key.slice(5,7)}, ${tr.name.toLowerCase()}.`;Q.notify();next[m]=Date.now()+35000;u[m]=(u[m]||0)+1;await put('kv',u,'ttsUse');
+    const tr=jobs[0];Q.job=tr.key;Q.msg=tr.key.startsWith('u00')?'Recording the spoken instructions.':`Recording lesson ${+tr.key.slice(5,7)}, ${tr.name==='English'?'English':tr.name.toLowerCase()}.`;Q.notify();next[m]=Date.now()+35000;u[m]=(u[m]||0)+1;await put('kv',u,'ttsUse');
     try{const r=await makeTrack(key,m,tr);hits[m]=0;tries[tr.key]=(tries[tr.key]||0)+1;if(r.ok||tries[tr.key]>1){jobs.shift();Q.left=jobs.length}}
     catch(e){if(e.status===429){hits[m]=(hits[m]||0)+1;const x=await usage();if(e.retry.daily||hits[m]>=3)x[m]=S.set.ttsDaily;else{x[m]=Math.max(0,x[m]-1);next[m]=Date.now()+Math.max(60,e.retry.wait+2)*1000}await put('kv',x,'ttsUse')}
       else if((e.status===404||e.status===403)&&models.length>1){models.splice(models.indexOf(m),1)}
