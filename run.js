@@ -34,15 +34,15 @@ export class Run{
     const sys=system(this.l||null,{weak:this.weak,free:this.mode==='free'});
     const L=this.live=new Live(this.key,sys,TOOLS(this.mode==='free'),{
       state:s=>{if(!this.fallback)this.ui.state(s)},level:v=>this.ui.level(v),
-      tutor:(t,d)=>{this.ui.tutor(t);this.match(t);if(d)this.log.push({w:'t',x:t})},
-      user:(t,d)=>{this.ui.user(t);if(d)this.log.push({w:'u',x:t.trim()})},
+      tutor:(t,d)=>{this.ui.tutor(t);this.match(t);if(d){this.log.push({w:'t',x:t});this.live&&this.live.note('TUTOR SAID: '+t)}},
+      user:(t,d)=>{this.ui.user(t);if(d){this.log.push({w:'u',x:t.trim()});this.live&&this.live.note('LEARNER SAID: '+t.trim())}},
       tool:(n,a)=>this.tool(n,a),
       fatal:m=>{this.ui.state('error',m);this.ui.note(m);phoneSay(m,'en');this.fatal=true},
       resumed:(fresh,heard)=>(fresh&&(this.warned=0),!fresh)?L.tell(heard?'[APP] The connection dropped while the learner was answering, so the answer was lost. Ask in a few words to hear it again. Say nothing else.':'[APP] The connection dropped for a moment. Do not mention it. Repeat your last question briefly and wait.',false,true):L.tell(`${this.text()}\n[APP] The connection dropped and is back. You are in the middle of this part. Do not greet again. Last lines:\n${this.log.slice(-6).map(x=>(x.w==='t'?'Tutor: ':'Learner: ')+x.x).join('\n')}\nSay "we are back" in Arabic and go on.`,true),
       offline:(b,quota)=>b?this.goOffline(quota):this.backOnline()});
     L.tell(this.text());
     try{await L.start()}catch(e){this.dropLive();const m=e.name==='NotAllowedError'?'The app is not allowed to use the microphone. Allow it in Chrome under Site settings, then start again.':'The microphone could not start: '+e.message;this.ui.state('error',m);this.ui.note(m)}}
-  dropLive(){this.live&&this.live.stop();this.live=null}
+  dropLive(){if(this.live)this.ev=(this.ev||[]).concat(this.live.ev);this.live&&this.live.stop();this.live=null}
   async goOffline(quota){if(this.fallback||this.over||this.paused)return;this.fallback=true;this.live&&this.live.hush();this.ui.state('error',quota?'Free limit reached. Reviewing until it clears.':'No connection. Reviewing until it is back.');
     await say(quota?COMMON[7]:COMMON[6],'en');
     if(!this.fallback||this.over)return;const items=this.l?[...this.l.recall.map(r=>({...r})),...this.due]:this.due;if(!items.length)return;
@@ -80,7 +80,7 @@ export class Run{
     if(cr&&cr.passed&&!(S.prog['unit'+l.unit]||{}).passed)S.prog['unit'+l.unit]={passed:true,score:cr.ok,at:Date.now()};
     if(l&&this.mode==='lesson'){const p=S.prog[l.id];if(full&&this.key&&!(cr&&!cr.passed)){p.done=Date.now();p.at=0}else if(full&&cr)p.at=0;else p.at=Math.min(this.i,this.parts.length-1)}
     await saveProg();const v=Object.values(this.res);
-    const s={id:Date.now(),lesson:l?l.id:null,title:this.mode==='free'?(l?`Conversation on lesson ${l.n}: ${l.title.en}`:'Free conversation'):this.mode==='check'?'Unit check':`Lesson ${l.n}: ${l.title.en}`,sec:this.sec,full:full||this.mode==='free',check:cr,correct:v.filter(x=>x==='correct').length,helped:v.filter(x=>x==='helped').length,wrong:v.filter(x=>x==='missed').length,missed:this.missed,log:this.log};
+    const s={id:Date.now(),lesson:l?l.id:null,title:this.mode==='free'?(l?`Conversation on lesson ${l.n}: ${l.title.en}`:'Free conversation'):this.mode==='check'?'Unit check':`Lesson ${l.n}: ${l.title.en}`,sec:this.sec,full:full||this.mode==='free',check:cr,correct:v.filter(x=>x==='correct').length,helped:v.filter(x=>x==='helped').length,wrong:v.filter(x=>x==='missed').length,missed:this.missed,log:this.log,ev:this.ev||[]};
     if(this.sec>20)await put('sessions',s);this.ui.end(s)}
 }
 function phrases(l){const a=[],add=(o,word)=>o&&o.ar&&a.push({n:norm(o.ar).trim(),o,word});
